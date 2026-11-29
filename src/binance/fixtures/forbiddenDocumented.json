@@ -1,0 +1,11 @@
+{
+  "source": {
+    "capturedAt": "2026-11-28T00:00:00.000Z",
+    "note": "Built from Binance documentation, not captured live"
+  },
+  "statusCode": 403,
+  "headers": {
+    "content-type": "text/html"
+  },
+  "body": "<html><body>403 Forbidden</body></html>"
+}

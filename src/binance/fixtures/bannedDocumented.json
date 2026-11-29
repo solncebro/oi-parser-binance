@@ -1,0 +1,12 @@
+{
+  "source": {
+    "capturedAt": "2026-11-28T00:00:00.000Z",
+    "note": "Built from Binance documentation, not captured live"
+  },
+  "statusCode": 418,
+  "headers": {
+    "content-type": "application/json",
+    "retry-after": "120"
+  },
+  "body": "{\"code\":-1003,\"msg\":\"Way too many requests; IP(203.0.113.7) banned until 1795850400000. Please use the websocket for live updates to avoid bans.\"}"
+}

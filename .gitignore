@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+.work/
+.env
+.env.*
+!.env.example
+.DS_Store
+
+.yarn/*
+!.yarn/releases
+!.yarn/patches
+!.yarn/plugins
+!.yarn/sdks
+!.yarn/versions
+docs/private/
+.claude/rules/private-*.md

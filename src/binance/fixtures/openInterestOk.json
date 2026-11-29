@@ -1,0 +1,12 @@
+{
+  "source": {
+    "capturedAt": "2026-11-28T07:50:39.068Z",
+    "note": "Captured live, not trimmed"
+  },
+  "statusCode": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-mbx-used-weight-1m": "1"
+  },
+  "body": "{\"symbol\":\"BTCUSDT\",\"openInterest\":\"99204.572\",\"time\":1795852233483}"
+}

@@ -1,0 +1,44 @@
+{
+  "name": "oi-parser-binance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "dev": "tsx --env-file=.env src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "migrate": "dbmate --migrations-dir database/migrations --no-dump-schema up",
+    "migrate:status": "dbmate --migrations-dir database/migrations status"
+  },
+  "packageManager": "yarn@4.19.0",
+  "dependencies": {
+    "@solncebro/telegram-engine": "^0.8.0",
+    "dbmate": "^2.38.2",
+    "pino": "^10.4.0",
+    "postgres": "^4.1.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@stylistic/eslint-plugin": "^6.0.1",
+    "@testcontainers/postgresql": "^12.2.2",
+    "@types/node": "^24",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.10.1",
+    "testcontainers": "^12.2.2",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

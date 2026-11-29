@@ -1,0 +1,37 @@
+# Local stand on the development machine, on top of compose.yaml. Always run with the project name oi-parser-local:
+#   APP_IMAGE=oi-parser-binance:local-arm64 docker compose -p oi-parser-local --env-file .work/local.env \
+#     -f compose.yaml -f compose.local.yaml up -d --wait postgres
+# Requires Docker Compose 2.24.4 or newer (the !reset and !override tags).
+
+x-local-database-url: &local-database-url postgres://${POSTGRES_USER:-oi_parser}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-oi_parser}?sslmode=disable
+
+networks:
+  local:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
+services:
+  postgres:
+    ports: !reset []
+    networks:
+      - local
+
+  migrate:
+    network_mode: !reset null
+    networks:
+      - local
+    environment:
+      DATABASE_URL: *local-database-url
+
+  app:
+    network_mode: !reset null
+    networks:
+      local:
+        ipv4_address: 172.31.250.10
+    environment:
+      DATABASE_URL: *local-database-url
+      SOURCE_ADDRESS_LIST: "172.31.250.10"
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_CHAT_ID_LIST: ""
+      WEIGHT_BUDGET_PER_ADDRESS: ${WEIGHT_BUDGET_PER_ADDRESS:-1200}

@@ -1,0 +1,181 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Full commit id of an already built image. Empty: the selected commit."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Resolve image
+        id: image
+        env:
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          tag="${INPUT_IMAGE_TAG:-$RUN_SHA}"
+          if [[ ! "$tag" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::image_tag must be a full 40-character commit id"
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "ref=ghcr.io/${GITHUB_REPOSITORY,,}:$tag"
+          } >> "$GITHUB_OUTPUT"
+
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.image.outputs.tag }}
+
+      # docker/login-action v4.8.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check that the image exists
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          if ! docker manifest inspect "$IMAGE_REF" > /dev/null; then
+            echo "::error::image for this commit is not built: $IMAGE_REF"
+            exit 1
+          fi
+
+      - name: Pin the image in compose.yaml
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          # shellcheck disable=SC2016
+          placeholder='${APP_IMAGE:?APP_IMAGE is required}'
+          content="$(< compose.yaml)"
+          printf '%s\n' "${content//"$placeholder"/$IMAGE_REF}" > compose.yaml.new
+          if ! grep -qF -- "$IMAGE_REF" compose.yaml.new; then
+            echo "::error::image reference is missing in compose.yaml.new"
+            exit 1
+          fi
+          if grep -q 'APP_IMAGE' compose.yaml.new; then
+            echo "::error::APP_IMAGE is still present in compose.yaml.new"
+            exit 1
+          fi
+
+      - name: Prepare ssh
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          {
+            echo "Host deploy-target"
+            echo "  HostName $DEPLOY_HOST"
+            echo "  User $DEPLOY_USER"
+            echo "  IdentityFile ~/.ssh/deploy_key"
+            echo "  IdentitiesOnly yes"
+            echo "  StrictHostKeyChecking yes"
+            echo "  BatchMode yes"
+            echo "  ServerAliveInterval 30"
+            echo "  ServerAliveCountMax 6"
+          } > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Copy compose.yaml.new to the server
+        run: scp compose.yaml.new deploy-target:/opt/oi-parser-binance/compose.yaml.new
+
+      - name: Apply on the server
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          {
+            printf '%s\n' "$GHCR_TOKEN" "$GHCR_USER" "$IMAGE_REF"
+            cat <<'REMOTE_SCRIPT'
+          set -euo pipefail
+
+          cd /opt/oi-parser-binance
+
+          trap 'rm -f compose.yaml.new; sudo -n docker logout ghcr.io > /dev/null 2>&1 || true' EXIT
+
+          if [ ! -f .env ]; then
+            echo ".env is missing" >&2
+            exit 1
+          fi
+
+          previous_image=""
+          previous_container_list="$(sudo -n docker ps -a -q \
+            --filter label=com.docker.compose.project=oi-parser-binance \
+            --filter label=com.docker.compose.service=app)"
+          previous_container="${previous_container_list%%$'\n'*}"
+          if [ -n "$previous_container" ]; then
+            previous_image="$(sudo -n docker inspect --format '{{.Config.Image}}' "$previous_container")"
+          fi
+
+          printf '%s' "$GHCR_TOKEN" | sudo -n docker login ghcr.io --username "$GHCR_USER" --password-stdin
+
+          sudo -n docker compose -f compose.yaml.new pull
+          sudo -n docker compose -f compose.yaml.new up -d --wait postgres
+          sudo -n docker compose -f compose.yaml.new run --rm -T migrate < /dev/null
+
+          previous_health=""
+          if [ -n "$previous_container" ]; then
+            previous_health="$(sudo -n docker inspect --format '{{.State.Health.Status}}' "$previous_container" 2> /dev/null || true)"
+          fi
+
+          rm -f compose.yaml.previous
+          if [ "$previous_health" = "healthy" ] && [ -f compose.yaml ]; then
+            cp compose.yaml compose.yaml.previous
+          fi
+          mv compose.yaml.new compose.yaml
+
+          if ! sudo -n docker compose up -d --wait --no-deps app; then
+            if [ -f compose.yaml.previous ]; then
+              cp compose.yaml.previous compose.yaml
+              sudo -n docker compose up -d --wait --no-deps app
+              echo "New version failed to start; previous version restored" >&2
+            else
+              echo "New version failed to start; no previous version to restore" >&2
+            fi
+            exit 1
+          fi
+
+          sudo -n docker compose ps
+
+          container_id="$(sudo -n docker compose ps -q app)"
+          running_image="$(sudo -n docker inspect --format '{{.Config.Image}}' "$container_id")"
+          if [ "$running_image" != "$IMAGE_REF" ]; then
+            echo "running image $running_image differs from $IMAGE_REF" >&2
+            exit 1
+          fi
+
+          sudo -n docker compose logs --tail 20 app
+
+          repository="${IMAGE_REF%:*}"
+          sudo -n docker image ls "$repository" --format '{{.Repository}}:{{.Tag}}' | while IFS= read -r image; do
+            if [ "$image" != "$IMAGE_REF" ] && [ "$image" != "$previous_image" ]; then
+              sudo -n docker image rm "$image" || true
+            fi
+          done
+          REMOTE_SCRIPT
+          } | ssh deploy-target 'IFS= read -r GHCR_TOKEN && IFS= read -r GHCR_USER && IFS= read -r IMAGE_REF && export GHCR_TOKEN GHCR_USER IMAGE_REF && bash -s'

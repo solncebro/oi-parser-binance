@@ -1,0 +1,12 @@
+{
+  "source": {
+    "capturedAt": "2026-11-28T07:50:39.819Z",
+    "note": "Captured live, not trimmed"
+  },
+  "statusCode": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-mbx-used-weight-1m": "3"
+  },
+  "body": "{\"serverTime\":1795852239663}"
+}

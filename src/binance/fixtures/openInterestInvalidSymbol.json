@@ -1,0 +1,12 @@
+{
+  "source": {
+    "capturedAt": "2026-11-28T07:50:39.487Z",
+    "note": "Captured live, not trimmed"
+  },
+  "statusCode": 400,
+  "headers": {
+    "content-type": "application/json",
+    "x-mbx-used-weight-1m": "2"
+  },
+  "body": "{\"code\":-1121,\"msg\":\"Invalid symbol.\"}"
+}

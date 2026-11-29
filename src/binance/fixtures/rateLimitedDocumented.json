@@ -1,0 +1,12 @@
+{
+  "source": {
+    "capturedAt": "2026-11-28T00:00:00.000Z",
+    "note": "Built from Binance documentation, not captured live"
+  },
+  "statusCode": 429,
+  "headers": {
+    "content-type": "application/json",
+    "retry-after": "17"
+  },
+  "body": "{\"code\":-1003,\"msg\":\"Too many requests; current limit of IP(203.0.113.7) is 2400 requests per minute. Please use the websocket for live updates to avoid polling the API.\"}"
+}

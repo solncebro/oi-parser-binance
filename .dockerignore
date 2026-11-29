@@ -1,0 +1,15 @@
+*
+!package.json
+!yarn.lock
+!.yarnrc.yml
+!.yarn/releases
+!tsconfig.json
+!tsconfig.build.json
+!src
+!database
+src/**/*.test.ts
+src/**/*.testHelper.*
+src/**/*.integration.test.ts
+**/.env*
+**/node_modules
+**/dist

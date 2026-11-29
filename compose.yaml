@@ -1,0 +1,87 @@
+name: oi-parser-binance
+
+x-app-image: &app-image ${APP_IMAGE:?APP_IMAGE is required}
+
+x-database-url: &database-url postgres://${POSTGRES_USER:-oi_parser}:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-oi_parser}?sslmode=disable
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+volumes:
+  postgres_data:
+
+services:
+  postgres:
+    image: postgres:18.6-trixie
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "max_connections=20"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-oi_parser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-oi_parser}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # PostgreSQL 18 images keep data in /var/lib/postgresql/18/docker; the volume is mounted one level up.
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      # TCP check: the temporary server used during first initialisation listens only on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-oi_parser} -d ${POSTGRES_DB:-oi_parser}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    stop_grace_period: 60s
+    shm_size: 256mb
+    mem_limit: 1g
+    logging: *default-logging
+
+  migrate:
+    image: *app-image
+    network_mode: host
+    restart: "no"
+    command:
+      ["./node_modules/.bin/dbmate", "--migrations-dir", "database/migrations", "--no-dump-schema", "--wait", "up"]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    logging: *default-logging
+
+  app:
+    image: *app-image
+    # Host network: the application sends requests from the server's own outgoing addresses.
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: 512m
+    stop_grace_period: 30s
+    environment:
+      DATABASE_URL: *database-url
+      SOURCE_ADDRESS_LIST: ${SOURCE_ADDRESS_LIST:?SOURCE_ADDRESS_LIST is required}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required}
+      TELEGRAM_CHAT_ID_LIST: ${TELEGRAM_CHAT_ID_LIST:?TELEGRAM_CHAT_ID_LIST is required}
+      WEIGHT_BUDGET_PER_ADDRESS: ${WEIGHT_BUDGET_PER_ADDRESS:-2100}
+      WEIGHT_PAUSE_THRESHOLD: ${WEIGHT_PAUSE_THRESHOLD:-2250}
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-10000}
+      SYMBOL_REFRESH_INTERVAL_MS: ${SYMBOL_REFRESH_INTERVAL_MS:-300000}
+      OBSERVATION_GAP_LIMIT_MS: ${OBSERVATION_GAP_LIMIT_MS:-30000}
+      FLUSH_INTERVAL_MS: ${FLUSH_INTERVAL_MS:-1000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    logging: *default-logging
