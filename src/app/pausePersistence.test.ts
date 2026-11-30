@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AddressPauseStore, StoredAddressPause } from "../database/addressPauseStore.types.js";
-import { AddressPauseReasonEnum } from "../shared/oiParser.types.js";
+import { AddressPauseReasonEnum, AlertDecisionEnum } from "../shared/oiParser.types.js";
 import type { Alert } from "../shared/oiParser.types.js";
 import { createPausePersistence } from "./pausePersistence.js";
 import type { RecordedSaveFailure, RecordingPauseStore } from "./pausePersistence.testHelper.types.js";
@@ -58,7 +58,10 @@ describe("pause persistence", () => {
       alertSender: {
         sendAlert: (alert) => {
           alertList.push(alert);
+
+          return AlertDecisionEnum.Sent;
         },
+        resetKey: () => undefined,
       },
       onSaveFailed: (sourceAddress, error) => {
         failureList.push({ sourceAddress, error });
@@ -292,7 +295,7 @@ describe("pause persistence", () => {
     const persistence = createPausePersistence({
       store: storeParts.store,
       savedPauseList: [],
-      alertSender: { sendAlert: () => undefined },
+      alertSender: { sendAlert: () => AlertDecisionEnum.Sent, resetKey: () => undefined },
       onSaveFailed: () => {
         throw new Error("handler failed");
       },

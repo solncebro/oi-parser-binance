@@ -1,3 +1,5 @@
+import type { PollModeEnum } from "../shared/oiParser.types.js";
+
 interface TelegramConfig {
   botToken: string;
   chatIdList: string[];
@@ -11,6 +13,11 @@ interface AppConfig {
   requestTimeoutMs: number;
   symbolRefreshIntervalMs: number;
   observationGapLimitMs: number;
+  pollMode: PollModeEnum;
+  denseWindowStartMs: number;
+  denseWindowEndMs: number;
+  denseSweepSharePercent: number;
+  sweepEndGuardMs: number;
   flushIntervalMs: number;
   telegram: TelegramConfig | null;
   logLevel: string;

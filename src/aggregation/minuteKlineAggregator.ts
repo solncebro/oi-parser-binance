@@ -38,7 +38,7 @@ function calculateMinuteLatenessMs(sample: OiSample): number | null {
 }
 
 function createAcceptedOutcome(args: AcceptedOutcomeArgs): SampleOutcome {
-  const { sample, changeList, filledMinuteCount, pollGapMs } = args;
+  const { sample, changeList, filledMinuteCount, pollGapMs, newMinuteStart } = args;
 
   return {
     isNewValue: true,
@@ -48,6 +48,7 @@ function createAcceptedOutcome(args: AcceptedOutcomeArgs): SampleOutcome {
     pollGapMs,
     valueAgeMs: sample.receivedAt - sample.exchangeTime,
     minuteLatenessMs: calculateMinuteLatenessMs(sample),
+    newMinuteFirstValueDelayMs: newMinuteStart === null ? null : sample.receivedAt - newMinuteStart,
   };
 }
 
@@ -60,6 +61,7 @@ function createSkippedOutcome(isValueChangedWithSameTime: boolean, pollGapMs: nu
     pollGapMs,
     valueAgeMs: null,
     minuteLatenessMs: null,
+    newMinuteFirstValueDelayMs: null,
   };
 }
 
@@ -108,6 +110,7 @@ function createMinuteKlineAggregator(args: CreateMinuteKlineAggregatorArgs): Min
       changeList: [{ ...kline }],
       filledMinuteCount: 0,
       pollGapMs: null,
+      newMinuteStart: null,
     });
   }
 
@@ -134,10 +137,8 @@ function createMinuteKlineAggregator(args: CreateMinuteKlineAggregatorArgs): Min
     }
 
     const sampleMinute = getMinuteStart(sample.exchangeTime);
-    const transition =
-      sampleMinute === state.kline.time
-        ? extendCurrentKline(state, sample)
-        : startNextKline(state, sample, sampleMinute);
+    const isNewMinute = sampleMinute !== state.kline.time;
+    const transition = isNewMinute ? startNextKline(state, sample, sampleMinute) : extendCurrentKline(state, sample);
 
     state.lastExchangeTime = sample.exchangeTime;
     state.lastOpenInterest = sample.openInterest;
@@ -148,6 +149,7 @@ function createMinuteKlineAggregator(args: CreateMinuteKlineAggregatorArgs): Min
       changeList: transition.changeList,
       filledMinuteCount: transition.filledMinuteCount,
       pollGapMs,
+      newMinuteStart: isNewMinute ? sampleMinute : null,
     });
   }
 

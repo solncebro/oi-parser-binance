@@ -5,11 +5,12 @@ import { createMemoryLogger } from "../health/memoryLogger.testHelper.js";
 import { createAlertSender } from "./alertSender.js";
 import type { TelegramApiCall } from "./alertSender.library.testHelper.types.js";
 import { installTelegramApiSpy } from "./alertSender.library.testHelper.js";
+import { createTelegramBot } from "./telegramBot.js";
 
 const TELEGRAM = { botToken: "123456:ABC-def_1", chatIdList: ["111", "222", "333"] };
 const ERROR_LEVEL = 50;
 
-describe("createAlertSender with the real telegram library", () => {
+describe("createAlertSender over the telegram bot with the real telegram library", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   });
@@ -25,7 +26,7 @@ describe("createAlertSender with the real telegram library", () => {
     installTelegramApiSpy({ apiCallList, failingChatIdList: [] });
 
     const { logger } = createMemoryLogger();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger });
+    const sender = createAlertSender({ transport: createTelegramBot({ telegram: TELEGRAM, logger }), logger });
 
     sender.sendAlert({ key: "a", text: "Disk free space is 19.9% (limit 20%)", minRepeatIntervalMs: 0 });
     await sender.drain();
@@ -45,7 +46,10 @@ describe("createAlertSender with the real telegram library", () => {
     installTelegramApiSpy({ apiCallList, failingChatIdList: [] });
 
     const { logger } = createMemoryLogger();
-    const sender = createAlertSender({ telegram: { ...TELEGRAM, chatIdList: ["111"] }, logger });
+    const sender = createAlertSender({
+      transport: createTelegramBot({ telegram: { ...TELEGRAM, chatIdList: ["111"] }, logger }),
+      logger,
+    });
     const text = "Address 10.0.0.2 paused: rateLimited. _a_ *b* [c] (d) e! f.";
 
     sender.sendAlert({ key: "a", text, minRepeatIntervalMs: 0 });
@@ -62,7 +66,7 @@ describe("createAlertSender with the real telegram library", () => {
     installTelegramApiSpy({ apiCallList, failingChatIdList: ["222"] });
 
     const { logger, recordList } = createMemoryLogger();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger });
+    const sender = createAlertSender({ transport: createTelegramBot({ telegram: TELEGRAM, logger }), logger });
 
     sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
     await sender.drain();
@@ -86,7 +90,7 @@ describe("createAlertSender with the real telegram library", () => {
     installTelegramApiSpy({ apiCallList, failingChatIdList: [] });
 
     const { logger } = createMemoryLogger();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger });
+    const sender = createAlertSender({ transport: createTelegramBot({ telegram: TELEGRAM, logger }), logger });
 
     sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
     await sender.drain();

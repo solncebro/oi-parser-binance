@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ExchangeOutcomeEnum } from "../shared/oiParser.types.js";
+import { ExchangeOutcomeEnum, SweepResultEnum } from "../shared/oiParser.types.js";
 import type { MinuteKlineChange, RequestReport, SampleOutcome } from "../shared/oiParser.types.js";
 import { createMinuteSummary } from "./minuteSummary.js";
 import type { SummaryContext } from "./minuteSummary.types.js";
@@ -36,6 +36,7 @@ function createOutcome(overrides: Partial<SampleOutcome>): SampleOutcome {
     pollGapMs: null,
     valueAgeMs: null,
     minuteLatenessMs: null,
+    newMinuteFirstValueDelayMs: null,
     ...overrides,
   };
 }
@@ -62,7 +63,9 @@ describe("createMinuteSummary", () => {
         pollGapP99Ms: null,
         valueAge: { medianMs: null, p95Ms: null },
         minuteLateness: { medianMs: null, p95Ms: null },
+        newMinuteFirstValueDelay: { medianMs: null, p95Ms: null },
       },
+      sweep: { completedCount: 0, skippedByPauseCount: 0, skippedByUnfinishedCount: 0 },
       write: {
         count: 0,
         failureCount: 0,
@@ -273,5 +276,40 @@ describe("createMinuteSummary", () => {
 
     expect(first.request.countByOutcome).toEqual({ ok: 1 });
     expect(first.request.countByAddress).toEqual({ "10.0.0.1": 1 });
+  });
+
+  it("computes the median and the 95th percentile of the new minute first value delay and skips nulls", () => {
+    const summary = createMinuteSummary();
+
+    for (let i = 1; i <= 100; i += 1) {
+      summary.recordSampleOutcome(createOutcome({ newMinuteFirstValueDelayMs: i * 100 }));
+    }
+
+    summary.recordSampleOutcome(createOutcome({}));
+
+    expect(summary.takeSnapshot(CONTEXT).sample.newMinuteFirstValueDelay).toEqual({ medianMs: 5000, p95Ms: 9500 });
+    expect(summary.takeSnapshot(CONTEXT).sample.newMinuteFirstValueDelay).toEqual({ medianMs: null, p95Ms: null });
+  });
+
+  it("counts sweeps by result and resets the counters with every snapshot", () => {
+    const summary = createMinuteSummary();
+
+    summary.recordSweepResult(SweepResultEnum.Completed);
+    summary.recordSweepResult(SweepResultEnum.Completed);
+    summary.recordSweepResult(SweepResultEnum.Completed);
+    summary.recordSweepResult(SweepResultEnum.SkippedByPause);
+    summary.recordSweepResult(SweepResultEnum.SkippedByUnfinished);
+    summary.recordSweepResult(SweepResultEnum.SkippedByUnfinished);
+
+    expect(summary.takeSnapshot(CONTEXT).sweep).toEqual({
+      completedCount: 3,
+      skippedByPauseCount: 1,
+      skippedByUnfinishedCount: 2,
+    });
+    expect(summary.takeSnapshot(CONTEXT).sweep).toEqual({
+      completedCount: 0,
+      skippedByPauseCount: 0,
+      skippedByUnfinishedCount: 0,
+    });
   });
 });

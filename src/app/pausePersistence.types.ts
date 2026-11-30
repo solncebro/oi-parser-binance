@@ -6,11 +6,16 @@ interface PauseSaveFailureHandler {
   (sourceAddress: string, error: unknown): void;
 }
 
+interface PauseSavedHandler {
+  (sourceAddress: string): void;
+}
+
 interface CreatePausePersistenceArgs {
   store: AddressPauseStore;
   savedPauseList: StoredAddressPause[];
   alertSender: AlertSender;
   onSaveFailed: PauseSaveFailureHandler;
+  onSaved?: PauseSavedHandler;
 }
 
 interface ObserveExchangePauseArgs {
@@ -32,4 +37,10 @@ interface AddressPauseState {
   retryTimer: NodeJS.Timeout | null;
 }
 
-export type { AddressPauseState, CreatePausePersistenceArgs, ObserveExchangePauseArgs, PausePersistence };
+export type {
+  AddressPauseState,
+  CreatePausePersistenceArgs,
+  ObserveExchangePauseArgs,
+  PausePersistence,
+  PauseSavedHandler,
+};

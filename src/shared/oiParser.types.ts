@@ -7,6 +7,22 @@ enum ExchangeOutcomeEnum {
   Failed = "failed",
 }
 
+enum PollModeEnum {
+  Sweep = "sweep",
+  Round = "round",
+}
+
+enum SweepResultEnum {
+  Completed = "completed",
+  SkippedByPause = "skippedByPause",
+  SkippedByUnfinished = "skippedByUnfinished",
+}
+
+enum AlertDecisionEnum {
+  Sent = "sent",
+  Suppressed = "suppressed",
+}
+
 enum AddressPauseReasonEnum {
   WeightThreshold = "weightThreshold",
   RateLimited = "rateLimited",
@@ -72,6 +88,7 @@ interface SampleOutcome {
   pollGapMs: number | null;
   valueAgeMs: number | null;
   minuteLatenessMs: number | null;
+  newMinuteFirstValueDelayMs: number | null;
 }
 
 interface MinuteKlineAggregator {
@@ -129,13 +146,15 @@ interface Alert {
   key: string;
   text: string;
   minRepeatIntervalMs: number;
+  isRoutine?: boolean;
 }
 
 interface AlertSender {
-  sendAlert(alert: Alert): void;
+  sendAlert(alert: Alert): AlertDecisionEnum;
+  resetKey(key: string): void;
 }
 
-export { AddressPauseReasonEnum, ExchangeOutcomeEnum };
+export { AddressPauseReasonEnum, AlertDecisionEnum, ExchangeOutcomeEnum, PollModeEnum, SweepResultEnum };
 export type {
   AddressChannel,
   AddressChannelEvents,

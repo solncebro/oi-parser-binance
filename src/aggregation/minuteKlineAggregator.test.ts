@@ -129,6 +129,7 @@ describe("createMinuteKlineAggregator", () => {
       pollGapMs: 5000,
       valueAgeMs: null,
       minuteLatenessMs: null,
+      newMinuteFirstValueDelayMs: null,
     });
     expect(equalSameValue.isNewValue).toBe(false);
     expect(equalSameValue.isValueChangedWithSameTime).toBe(false);
@@ -414,5 +415,35 @@ describe("createMinuteKlineAggregator", () => {
 
     expect(outcome.filledMinuteCount).toBe(0);
     expect(outcome.changeList).toEqual([createKline(Date.UTC(2026, 10, 29, 0, 0, 0), 110, true)]);
+  });
+
+  it("reports the delay of the first accepted value of a new minute from the start of that minute", () => {
+    const aggregator = createAggregator();
+
+    const firstEver = aggregator.applySample(
+      createSample({ openInterest: 100, exchangeTime: utc(12, 17, 50), receivedAt: utc(12, 17, 51) }),
+    );
+    const sameMinute = aggregator.applySample(
+      createSample({ openInterest: 101, exchangeTime: utc(12, 17, 58), receivedAt: utc(12, 17, 59) }),
+    );
+    const newMinute = aggregator.applySample(
+      createSample({ openInterest: 102, exchangeTime: utc(12, 18, 5), receivedAt: utc(12, 18, 7) }),
+    );
+    const secondInNewMinute = aggregator.applySample(
+      createSample({ openInterest: 103, exchangeTime: utc(12, 18, 20), receivedAt: utc(12, 18, 21) }),
+    );
+    const notNewer = aggregator.applySample(
+      createSample({ openInterest: 104, exchangeTime: utc(12, 18, 20), receivedAt: utc(12, 18, 25) }),
+    );
+    const afterGap = aggregator.applySample(
+      createSample({ openInterest: 105, exchangeTime: utc(12, 21, 3), receivedAt: utc(12, 21, 9) }),
+    );
+
+    expect(firstEver.newMinuteFirstValueDelayMs).toBeNull();
+    expect(sameMinute.newMinuteFirstValueDelayMs).toBeNull();
+    expect(newMinute.newMinuteFirstValueDelayMs).toBe(7000);
+    expect(secondInNewMinute.newMinuteFirstValueDelayMs).toBeNull();
+    expect(notNewer.newMinuteFirstValueDelayMs).toBeNull();
+    expect(afterGap.newMinuteFirstValueDelayMs).toBe(9000);
   });
 });

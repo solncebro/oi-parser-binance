@@ -294,4 +294,19 @@ describe("createSymbolQueue retry", () => {
 
     expect(queue.takeNext()).toBeNull();
   });
+
+  it("lists the symbols that are takeable in list order, without excluded ones", () => {
+    const queue = createFilledQueue();
+
+    expect(queue.getTakeableSymbolList()).toEqual(["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"]);
+
+    queue.excludeUntilRefresh("BBBUSDT");
+
+    expect(queue.getTakeableSymbolList()).toEqual(["AAAUSDT", "CCCUSDT", "DDDUSDT"]);
+    expect(queue.getTakeableSymbolList()).toHaveLength(queue.getSize());
+
+    queue.replaceSymbolList(["DDDUSDT", "AAAUSDT"]);
+
+    expect(queue.getTakeableSymbolList()).toEqual(["DDDUSDT", "AAAUSDT"]);
+  });
 });

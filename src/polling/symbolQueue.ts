@@ -100,7 +100,11 @@ function createSymbolQueue(): SymbolQueue {
     return symbolSet.size - excludedSymbolSet.size;
   }
 
-  return { replaceSymbolList, takeNext, requestRetry, excludeUntilRefresh, getSize };
+  function getTakeableSymbolList(): string[] {
+    return symbolList.filter((symbol) => !excludedSymbolSet.has(symbol));
+  }
+
+  return { replaceSymbolList, takeNext, requestRetry, excludeUntilRefresh, getSize, getTakeableSymbolList };
 }
 
 export { createSymbolQueue };

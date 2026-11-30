@@ -1,19 +1,17 @@
-import { createBotRegistry } from "@solncebro/telegram-engine";
-
+import { AlertDecisionEnum } from "../shared/oiParser.types.js";
 import type { Alert } from "../shared/oiParser.types.js";
 import type {
   AlertKeyState,
   AlertTransport,
   BuildMessageTextArgs,
   CreateAlertSenderArgs,
-  CreateTelegramTransportArgs,
   DeliverArgs,
   DrainableAlertSender,
   PendingRetry,
 } from "./alertSender.types.js";
+import { describeError } from "./telegramErrorText.js";
 
 const MESSAGE_PREFIX = "[oi-parser-binance] ";
-const BOT_NAME = "oi-parser-alerts";
 const SEND_TIMEOUT_MS = 15_000;
 const RETRY_INTERVAL_MS = 60_000;
 const FAST_RETRY_COUNT = 30;
@@ -22,15 +20,6 @@ const LATE_DELIVERY_MS = 60_000;
 const REPEAT_GROWTH_FACTOR = 4;
 const MAX_REPEAT_INTERVAL_MS = 3_600_000;
 const SERIES_RESET_MIN_MS = 120_000;
-const BOT_TOKEN_PATTERN = /bot\d+:[A-Za-z0-9_-]+/g;
-
-function maskBotToken(text: string): string {
-  return text.replace(BOT_TOKEN_PATTERN, "bot***");
-}
-
-function describeError(error: unknown): string {
-  return maskBotToken(error instanceof Error ? error.message : String(error));
-}
 
 function computeRepeatIntervalMs(baseIntervalMs: number, sentCount: number): number {
   if (baseIntervalMs >= MAX_REPEAT_INTERVAL_MS) {
@@ -52,50 +41,8 @@ function isRetryDue(pendingRetry: PendingRetry, now: number): boolean {
   return pendingRetry.attemptCount < FAST_RETRY_COUNT || now - pendingRetry.lastAttemptAt >= SLOW_RETRY_INTERVAL_MS;
 }
 
-function createTelegramTransport(args: CreateTelegramTransportArgs): AlertTransport {
-  const { telegram, logger } = args;
-  const registry = createBotRegistry({
-    allowedPeerList: telegram.chatIdList,
-    onLog: (message, payload) => {
-      logger.debug(
-        { detail: maskBotToken(JSON.stringify(payload ?? {})) },
-        `Telegram transport: ${maskBotToken(message)}`,
-      );
-    },
-  });
-
-  registry.register({ botToken: telegram.botToken, botName: BOT_NAME });
-
-  const sender = registry.createSender(BOT_NAME);
-
-  async function sendText(text: string): Promise<void> {
-    if (sender === undefined) {
-      throw new Error("Telegram sender is unavailable");
-    }
-
-    const failureTextList: string[] = [];
-
-    for (const chatId of telegram.chatIdList) {
-      try {
-        await sender.sendMessage({ message: text, peer: chatId });
-      } catch (error) {
-        failureTextList.push(`chat ${chatId}: ${describeError(error)}`);
-      }
-    }
-
-    if (failureTextList.length > 0) {
-      throw new Error(
-        `Failed to send to ${String(failureTextList.length)} of ${String(telegram.chatIdList.length)} chats: ${failureTextList.join("; ")}`,
-      );
-    }
-  }
-
-  return { sendText };
-}
-
 function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
-  const { telegram, logger } = args;
-  const transport = args.transport ?? (telegram === null ? null : createTelegramTransport({ telegram, logger }));
+  const { transport, logger } = args;
   const keyStateByKey = new Map<string, AlertKeyState>();
   const pendingRetryByKey = new Map<string, PendingRetry>();
   let retryTimer: NodeJS.Timeout | null = null;
@@ -127,7 +74,13 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
       return existingState;
     }
 
-    const freshState: AlertKeyState = { lastSuccessAt: null, successCount: 0, lastArrivalAt: null, inFlightCount: 0 };
+    const freshState: AlertKeyState = {
+      lastSuccessAt: null,
+      successCount: 0,
+      lastArrivalAt: null,
+      inFlightCount: 0,
+      generation: 0,
+    };
 
     keyStateByKey.set(key, freshState);
 
@@ -201,6 +154,10 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
       return;
     }
 
+    if (pendingRetryByKey.get(key) !== pendingRetry) {
+      return;
+    }
+
     const state = getKeyState(key);
 
     recordSuccess(state);
@@ -251,24 +208,37 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
   }
 
   async function deliver(activeTransport: AlertTransport, args: DeliverArgs): Promise<void> {
-    const { alert, firstArrivalAt } = args;
+    const { alert, firstArrivalAt, generation } = args;
     const state = getKeyState(alert.key);
+
+    if (state.generation !== generation) {
+      logger.debug({ alertKey: alert.key }, "alert dropped: its key was reset before delivery");
+
+      return;
+    }
 
     try {
       await sendWithTimeout(
         activeTransport,
         buildMessageText({ text: alert.text, firstArrivalAt, sentAt: Date.now() }),
       );
-      recordSuccess(state);
+
+      if (state.generation === generation) {
+        recordSuccess(state);
+      }
     } catch (error) {
-      registerDeliveryFailure(args, error);
-      scheduleRetry(activeTransport);
+      if (state.generation === generation) {
+        registerDeliveryFailure(args, error);
+        scheduleRetry(activeTransport);
+      }
     } finally {
-      state.inFlightCount -= 1;
+      if (state.generation === generation) {
+        state.inFlightCount -= 1;
+      }
     }
   }
 
-  function sendAlert(alert: Alert): void {
+  function sendAlert(alert: Alert): AlertDecisionEnum {
     try {
       const now = Date.now();
       const state = touchKeyState(alert, now);
@@ -278,35 +248,55 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
         pendingRetry.text = alert.text;
         logger.debug({ alertKey: alert.key, alertText: alert.text }, "alert text replaced while waiting for retry");
 
-        return;
+        return AlertDecisionEnum.Suppressed;
       }
 
       if (alert.minRepeatIntervalMs !== 0 && isRepeat(state, alert, now)) {
         logger.debug({ alertKey: alert.key, alertText: alert.text }, "alert suppressed as a repeat");
 
-        return;
+        return AlertDecisionEnum.Suppressed;
       }
 
-      logger.warn({ alertKey: alert.key, alertText: alert.text }, "alert");
+      const alertLogLevel = alert.isRoutine === true ? "info" : "warn";
+
+      logger[alertLogLevel]({ alertKey: alert.key, alertText: alert.text }, "alert");
 
       if (transport === null) {
         recordSuccess(state);
 
-        return;
+        return AlertDecisionEnum.Sent;
       }
 
+      const { generation } = state;
+
       state.inFlightCount += 1;
-      sendChain = sendChain.then(() => deliver(transport, { alert, firstArrivalAt: now }));
+      sendChain = sendChain.then(() => deliver(transport, { alert, firstArrivalAt: now, generation }));
+
+      return AlertDecisionEnum.Sent;
     } catch {
-      return;
+      return AlertDecisionEnum.Suppressed;
     }
+  }
+
+  function resetKey(key: string): void {
+    const state = keyStateByKey.get(key);
+
+    if (state !== undefined) {
+      state.generation += 1;
+      state.lastSuccessAt = null;
+      state.successCount = 0;
+      state.lastArrivalAt = null;
+      state.inFlightCount = 0;
+    }
+
+    pendingRetryByKey.delete(key);
   }
 
   async function drain(): Promise<void> {
     await sendChain;
   }
 
-  return { sendAlert, drain };
+  return { sendAlert, resetKey, drain };
 }
 
 export { createAlertSender };

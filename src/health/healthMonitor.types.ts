@@ -6,11 +6,17 @@ import type {
   KlineWriteResult,
   RequestReport,
   SampleOutcome,
+  SweepResultEnum,
 } from "../shared/oiParser.types.js";
-import type { MinuteSummary, SummaryContext } from "./minuteSummary.types.js";
+import type { DataLagVerdict } from "./dataLagMonitor.types.js";
+import type { MinuteSummary, MinuteSummarySnapshot, SummaryContext } from "./minuteSummary.types.js";
 
 interface SummaryContextProvider {
   (): SummaryContext;
+}
+
+interface MinuteSnapshotHandler {
+  (snapshot: MinuteSummarySnapshot): void;
 }
 
 interface DiskFreePercentReader {
@@ -23,6 +29,21 @@ interface StartAnnouncement {
   symbolCount: number;
 }
 
+interface ActiveProblem {
+  key: string;
+  title: string;
+  text: string;
+  sinceMs: number;
+}
+
+interface ProblemEvent {
+  atMs: number;
+  kind: "raised" | "resolved";
+  key: string;
+  title: string;
+  durationMs: number | null;
+}
+
 interface CreateHealthMonitorArgs {
   summary: MinuteSummary;
   alertSender: AlertSender;
@@ -32,6 +53,7 @@ interface CreateHealthMonitorArgs {
   getSummaryContext: SummaryContextProvider;
   readDiskFreePercent: DiskFreePercentReader;
   observationGapLimitMs: number;
+  onMinuteSnapshot?: MinuteSnapshotHandler;
 }
 
 interface HealthMonitor {
@@ -41,19 +63,30 @@ interface HealthMonitor {
   handleSampleOutcome(outcome: SampleOutcome): void;
   handleWriteSucceeded(result: KlineWriteResult): void;
   handleWriteFailed(error: unknown): void;
+  handleSweepResult(result: SweepResultEnum): void;
+  handleSweepScheduleUnavailable(detail: string): void;
+  handleSweepScheduleRestored(): void;
   handleAddressStateChanged(change: AddressStateChange): void;
   handleClockDrift(driftMs: number): void;
   handleBufferOverflow(droppedCount: number): void;
   handleDatabaseNotReady(error: unknown): void;
+  handleDatabaseReady(): void;
   handlePauseSaveFailed(sourceAddress: string, error: unknown): void;
+  handlePauseSaved(sourceAddress: string): void;
+  handleDataLag(verdict: DataLagVerdict): void;
   handleFatalError(error: unknown): void;
   announceStarted(announcement: StartAnnouncement): void;
+  getActiveProblemList(): ActiveProblem[];
+  getRecentEventList(limit: number): ProblemEvent[];
 }
 
 export type {
+  ActiveProblem,
   CreateHealthMonitorArgs,
   DiskFreePercentReader,
   HealthMonitor,
+  MinuteSnapshotHandler,
+  ProblemEvent,
   StartAnnouncement,
   SummaryContextProvider,
 };

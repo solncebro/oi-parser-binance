@@ -1,6 +1,13 @@
+import type { PollModeEnum } from "../shared/oiParser.types.js";
+import type { TelegramConfig } from "../config/env.types.js";
 import type { MemoryLogger } from "../health/memoryLogger.testHelper.types.js";
 import type { AlertTransport } from "../telegram/alertSender.types.js";
-import type { AddressPauseStoreFactory, OiParserApp } from "./oiParserApp.types.js";
+import type {
+  AddressPauseStoreFactory,
+  DataLagQueryFactory,
+  OiParserApp,
+  BotDatabaseFactory,
+} from "./oiParserApp.types.js";
 import type { ScriptedExchange } from "./scriptedExchange.testHelper.types.js";
 
 interface CreateAppHarnessArgs {
@@ -9,11 +16,17 @@ interface CreateAppHarnessArgs {
   sourceAddressList: string[];
   interfaceAddressList: string[];
   flushIntervalMs?: number;
+  pollMode?: PollModeEnum;
+  weightBudgetPerAddress?: number;
   symbolRefreshIntervalMs?: number;
   databaseRetryMs?: number;
   databaseNotReadyAlertAfterMs?: number;
   createAddressPauseStore?: AddressPauseStoreFactory;
   alertTransport?: AlertTransport;
+  telegram?: TelegramConfig;
+  isAlertSentByTelegramBot?: boolean;
+  createBotDatabase?: BotDatabaseFactory;
+  createDataLagQuery?: DataLagQueryFactory;
 }
 
 interface AppHarness {

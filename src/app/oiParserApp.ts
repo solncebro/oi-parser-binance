@@ -5,8 +5,18 @@ import { createMinuteKlineAggregator } from "../aggregation/minuteKlineAggregato
 import { MAX_SOCKET_COUNT } from "../binance/httpsTransport.js";
 import { createAddressPauseStore } from "../database/addressPauseStore.js";
 import type { AddressPauseStore, StoredAddressPause } from "../database/addressPauseStore.types.js";
+import { createBotDatabase } from "../bot/botDatabase.js";
+import type { BotDatabase } from "../bot/botDatabase.types.js";
+import { createBotReports } from "../bot/botReports.js";
+import { createCommandBot } from "../bot/commandBot.js";
+import { createSnapshotRing } from "../bot/snapshotRing.js";
+import type { ProblemSource } from "../bot/bot.types.js";
 import { createKlineFlusher } from "../database/klineFlusher.js";
 import { createKlineWriter } from "../database/klineWriter.js";
+import { createDataLagMonitor } from "../health/dataLagMonitor.js";
+import type { DataLagMonitor } from "../health/dataLagMonitor.types.js";
+import { createDataLagQuery } from "../health/dataLagQuery.js";
+import type { DataLagQuery } from "../health/dataLagQuery.types.js";
 import { readDiskFreePercent } from "../health/diskSpace.js";
 import { createHealthMonitor } from "../health/healthMonitor.js";
 import { createMinuteSummary } from "../health/minuteSummary.js";
@@ -18,7 +28,7 @@ import type { AddressLimiter } from "../polling/addressLimiter.types.js";
 import { findAddressPresence } from "../polling/addressVerifier.js";
 import { createAddressWorker } from "../polling/addressWorker.js";
 import { createSymbolQueue } from "../polling/symbolQueue.js";
-import { AddressPauseReasonEnum, ExchangeOutcomeEnum } from "../shared/oiParser.types.js";
+import { AddressPauseReasonEnum, ExchangeOutcomeEnum, PollModeEnum } from "../shared/oiParser.types.js";
 import type {
   AddressChannelEvents,
   BinancePublicClient,
@@ -28,6 +38,8 @@ import type {
 } from "../shared/oiParser.types.js";
 import { createAlertSender } from "../telegram/alertSender.js";
 import type { DrainableAlertSender } from "../telegram/alertSender.types.js";
+import { createTelegramBot } from "../telegram/telegramBot.js";
+import type { TelegramBot } from "../telegram/telegramBot.types.js";
 import { createExchangeHousekeeping, reportClockDrift } from "./exchangeHousekeeping.js";
 import type {
   AddressRuntime,
@@ -87,10 +99,15 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
   const databaseNotReadyAlertAfterMs = dependencies.databaseNotReadyAlertAfterMs ?? DATABASE_NOT_READY_ALERT_AFTER_MS;
   const stopController = new AbortController();
   const clientList: BinancePublicClient[] = [];
+  const snapshotRing = createSnapshotRing();
   let writer: KlineWriter | null = null;
   let pauseStore: AddressPauseStore | null = null;
   let alertSender: DrainableAlertSender | null = null;
   let healthMonitor: HealthMonitor | null = null;
+  let telegramBot: TelegramBot | null = null;
+  let botDatabase: BotDatabase | null = null;
+  let dataLagMonitor: DataLagMonitor | null = null;
+  let dataLagQuery: DataLagQuery | null = null;
   let parts: AssembledParts | null = null;
   let startPromise: Promise<void> | null = null;
   let stopPromise: Promise<void> | null = null;
@@ -240,6 +257,9 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
       onSaveFailed: (sourceAddress, error) => {
         activeHealthMonitor.handlePauseSaveFailed(sourceAddress, error);
       },
+      onSaved: (sourceAddress) => {
+        activeHealthMonitor.handlePauseSaved(sourceAddress);
+      },
     });
     const limiterBySourceAddress = new Map<string, AddressLimiter>();
 
@@ -281,13 +301,34 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
       activeHealthMonitor.handleSampleOutcome(outcome);
     }
 
-    const workerList = addressRuntimeList.map((runtime) =>
+    const workerList = addressRuntimeList.map((runtime, addressIndex) =>
       createAddressWorker({
         channel: runtime.channel,
         queue,
         weightBudgetPerAddress: config.weightBudgetPerAddress,
         onSample: handleSample,
         logger,
+        sweep:
+          config.pollMode === PollModeEnum.Sweep
+            ? {
+                addressIndex,
+                addressCount: addressRuntimeList.length,
+                denseWindowStartMs: config.denseWindowStartMs,
+                denseWindowEndMs: config.denseWindowEndMs,
+                denseSweepSharePercent: config.denseSweepSharePercent,
+                endGuardMs: config.sweepEndGuardMs,
+                maxInFlightCount: MAX_SOCKET_COUNT,
+                onSweepResult: (result) => {
+                  activeHealthMonitor.handleSweepResult(result);
+                },
+                onScheduleUnavailable: (detail) => {
+                  activeHealthMonitor.handleSweepScheduleUnavailable(detail);
+                },
+                onScheduleRestored: () => {
+                  activeHealthMonitor.handleSweepScheduleRestored();
+                },
+              }
+            : undefined,
       }),
     );
 
@@ -379,15 +420,56 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
     await waitForAlertDrain(sender);
   }
 
+  function startCommandBot(assembled: AssembledParts, problemSource: ProblemSource): void {
+    if (telegramBot === null || config.telegram === null) {
+      return;
+    }
+
+    const activeDatabase = (dependencies.createBotDatabase ?? createBotDatabase)({ databaseUrl: config.databaseUrl });
+    const activeCommandBot = createCommandBot({
+      chatIdList: config.telegram.chatIdList,
+      reports: createBotReports({
+        startedAtMs: Date.now(),
+        appVersion: config.appVersion,
+        sourceAddressList: config.sourceAddressList,
+        database: activeDatabase,
+        snapshotRing,
+        problemSource,
+        readSymbolCount: () => assembled.queue.getSize(),
+        logger,
+      }),
+      logger,
+    });
+
+    botDatabase = activeDatabase;
+    telegramBot.start(activeCommandBot);
+  }
+
+  function startDataLagMonitor(assembled: AssembledParts, activeHealthMonitor: HealthMonitor): void {
+    const activeQuery = (dependencies.createDataLagQuery ?? createDataLagQuery)({ databaseUrl: config.databaseUrl });
+    const startedAtMs = Date.now();
+
+    dataLagQuery = activeQuery;
+    dataLagMonitor = createDataLagMonitor({
+      readLatestRowTimeList: () => activeQuery.readLatestRowTimeList(),
+      getSymbolCount: () => assembled.queue.getSize(),
+      getUptimeMs: () => Date.now() - startedAtMs,
+      healthMonitor: activeHealthMonitor,
+      logger,
+    });
+    dataLagMonitor.start();
+  }
+
   async function runStartSteps(): Promise<boolean> {
     if (stopPromise !== null) {
       throw new Error("The application is already stopped");
     }
 
+    telegramBot = config.telegram === null ? null : createTelegramBot({ telegram: config.telegram, logger });
+
     const activeAlertSender = createAlertSender({
-      telegram: config.telegram,
+      transport: dependencies.alertTransport ?? telegramBot,
       logger,
-      transport: dependencies.alertTransport ?? undefined,
     });
 
     alertSender = activeAlertSender;
@@ -401,6 +483,9 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
       getSummaryContext: () => parts?.readSummaryContext() ?? createEmptySummaryContext(),
       readDiskFreePercent: () => readDiskFreePercent(DISK_CHECK_PATH),
       observationGapLimitMs: config.observationGapLimitMs,
+      onMinuteSnapshot: (snapshot) => {
+        snapshotRing.add(snapshot);
+      },
     });
 
     healthMonitor = activeHealthMonitor;
@@ -414,6 +499,8 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
     if (databaseState === null || isStopRequested()) {
       return false;
     }
+
+    activeHealthMonitor.handleDatabaseReady();
 
     const presence = findAddressPresence({
       sourceAddressList: config.sourceAddressList,
@@ -467,6 +554,8 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
       missingAddressList: presence.missingAddressList,
       symbolCount: assembled.queue.getSize(),
     });
+    startCommandBot(assembled, activeHealthMonitor);
+    startDataLagMonitor(assembled, activeHealthMonitor);
 
     return true;
   }
@@ -510,6 +599,20 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
         run: () => {
           stopController.abort();
           parts?.housekeeping.stop();
+        },
+      },
+      {
+        label: "telegram bot",
+        run: async () => {
+          await telegramBot?.stop();
+          await botDatabase?.close();
+        },
+      },
+      {
+        label: "data lag monitor",
+        run: async () => {
+          dataLagMonitor?.stop();
+          await dataLagQuery?.close();
         },
       },
       {

@@ -1,10 +1,23 @@
 import type { Logger } from "pino";
 
-import type { AddressChannel, OiSample } from "../shared/oiParser.types.js";
+import type { AddressChannel, OiSample, SweepResultEnum } from "../shared/oiParser.types.js";
 import type { SymbolQueue } from "./symbolQueue.types.js";
 
 interface OiSampleHandler {
   (sample: OiSample): void;
+}
+
+interface SweepSettings {
+  addressIndex: number;
+  addressCount: number;
+  denseWindowStartMs: number;
+  denseWindowEndMs: number;
+  denseSweepSharePercent: number;
+  endGuardMs: number;
+  maxInFlightCount: number;
+  onSweepResult(result: SweepResultEnum): void;
+  onScheduleUnavailable(detail: string): void;
+  onScheduleRestored(): void;
 }
 
 interface CreateAddressWorkerArgs {
@@ -13,6 +26,7 @@ interface CreateAddressWorkerArgs {
   weightBudgetPerAddress: number;
   onSample: OiSampleHandler;
   logger: Logger;
+  sweep?: SweepSettings;
 }
 
 interface AddressWorker {
@@ -20,4 +34,4 @@ interface AddressWorker {
   stop(): Promise<void>;
 }
 
-export type { AddressWorker, CreateAddressWorkerArgs };
+export type { AddressWorker, CreateAddressWorkerArgs, SweepSettings };

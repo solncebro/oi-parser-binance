@@ -1,6 +1,5 @@
 import type { Logger } from "pino";
 
-import type { TelegramConfig } from "../config/env.types.js";
 import type { Alert, AlertSender } from "../shared/oiParser.types.js";
 
 interface AlertTransport {
@@ -8,18 +7,12 @@ interface AlertTransport {
 }
 
 interface CreateAlertSenderArgs {
-  telegram: TelegramConfig | null;
+  transport: AlertTransport | null;
   logger: Logger;
-  transport?: AlertTransport;
 }
 
 interface DrainableAlertSender extends AlertSender {
   drain(): Promise<void>;
-}
-
-interface CreateTelegramTransportArgs {
-  telegram: TelegramConfig;
-  logger: Logger;
 }
 
 interface PendingRetry {
@@ -34,11 +27,13 @@ interface AlertKeyState {
   successCount: number;
   lastArrivalAt: number | null;
   inFlightCount: number;
+  generation: number;
 }
 
 interface DeliverArgs {
   alert: Alert;
   firstArrivalAt: number;
+  generation: number;
 }
 
 interface BuildMessageTextArgs {
@@ -52,7 +47,6 @@ export type {
   AlertTransport,
   BuildMessageTextArgs,
   CreateAlertSenderArgs,
-  CreateTelegramTransportArgs,
   DeliverArgs,
   DrainableAlertSender,
   PendingRetry,

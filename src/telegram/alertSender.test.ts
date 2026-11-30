@@ -6,10 +6,10 @@ import { createAlertSender } from "./alertSender.js";
 import type { CollectSendOffsetListArgs, TimerWithRef } from "./alertSender.testHelper.types.js";
 import type { AlertTransport, DrainableAlertSender } from "./alertSender.types.js";
 
-const TELEGRAM = { botToken: "123456:ABC-def_1", chatIdList: ["1"] };
 const WARN_LEVEL = 40;
 const ERROR_LEVEL = 50;
 const DEBUG_LEVEL = 20;
+const INFO_LEVEL = 30;
 
 function createFakeTransport(implementation?: (text: string) => Promise<void>) {
   const sendText = vi.fn(implementation ?? (() => Promise.resolve()));
@@ -31,7 +31,7 @@ describe("createAlertSender", () => {
   it("sends the text with the service prefix as plain text", async () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "Something happened", minRepeatIntervalMs: 0 });
     await sender.drain();
@@ -43,7 +43,7 @@ describe("createAlertSender", () => {
   it("returns immediately without waiting for the send", () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport(() => new Promise<void>(() => undefined));
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
 
@@ -53,7 +53,7 @@ describe("createAlertSender", () => {
   it("writes an alert that passed suppression to the log at warn level", async () => {
     const { logger, recordList } = createMemoryLogger();
     const { transport } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: 60_000 });
     sender.sendAlert({ key: "b", text: "second", minRepeatIntervalMs: 60_000 });
@@ -66,10 +66,36 @@ describe("createAlertSender", () => {
     expect(warnList[1]).toMatchObject({ alertKey: "b", alertText: "second" });
   });
 
+  it("writes a routine alert to the log at info level instead of warn and still sends it", async () => {
+    const { logger, recordList } = createMemoryLogger();
+    const { transport, sendText } = createFakeTransport();
+    const sender = createAlertSender({ logger, transport });
+
+    sender.sendAlert({ key: "report", text: "routine", minRepeatIntervalMs: 0, isRoutine: true });
+    sender.sendAlert({ key: "b", text: "real", minRepeatIntervalMs: 0, isRoutine: false });
+    await sender.drain();
+
+    const alertRecordList = recordList.filter((record) => record.msg === "alert");
+
+    expect(alertRecordList).toHaveLength(2);
+    expect(alertRecordList[0]).toMatchObject({ level: INFO_LEVEL, alertKey: "report", alertText: "routine" });
+    expect(alertRecordList[1]).toMatchObject({ level: WARN_LEVEL, alertKey: "b" });
+    expect(sendText).toHaveBeenCalledTimes(2);
+  });
+
+  it("writes a routine alert to the log at info level when Telegram is not configured", () => {
+    const { logger, recordList } = createMemoryLogger();
+    const sender = createAlertSender({ transport: null, logger });
+
+    sender.sendAlert({ key: "report", text: "routine", minRepeatIntervalMs: 0, isRoutine: true });
+
+    expect(recordList.filter((record) => record.msg === "alert").map((record) => record.level)).toEqual([INFO_LEVEL]);
+  });
+
   it("writes a suppressed alert to the log once, at debug level only", async () => {
     const { logger, recordList } = createMemoryLogger();
     const { transport } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: 60_000 });
     sender.sendAlert({ key: "a", text: "second", minRepeatIntervalMs: 60_000 });
@@ -86,7 +112,7 @@ describe("createAlertSender", () => {
   it("suppresses a repeat of the same key within the interval and logs it at debug level", async () => {
     const { logger, recordList } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: 60_000 });
     vi.setSystemTime(Date.now() + 59_999);
@@ -100,7 +126,7 @@ describe("createAlertSender", () => {
   it("sends again once the interval has passed", async () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: 60_000 });
     await sender.drain();
@@ -114,7 +140,7 @@ describe("createAlertSender", () => {
   it("counts the interval from the last sent alert, not from a suppressed one", async () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: 60_000 });
     await sender.drain();
@@ -131,7 +157,7 @@ describe("createAlertSender", () => {
   it("still suppresses a repeat after a successful send", async () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "disk-space", text: "Disk is full", minRepeatIntervalMs: 3_600_000 });
     await sender.drain();
@@ -145,7 +171,7 @@ describe("createAlertSender", () => {
   it("treats a send that does not finish in 15 seconds as a failure and moves on to the next alert", async () => {
     const { logger, recordList } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sendText.mockImplementationOnce(() => new Promise<void>(() => undefined));
     sender.sendAlert({ key: "a", text: "hangs", minRepeatIntervalMs: 0 });
@@ -172,7 +198,7 @@ describe("createAlertSender", () => {
   it("does not send the same alert separately after a timed out send, it waits for the retry", async () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sendText.mockImplementationOnce(() => new Promise<void>(() => undefined));
     sender.sendAlert({ key: "a", text: "hangs", minRepeatIntervalMs: 3_600_000 });
@@ -198,7 +224,7 @@ describe("createAlertSender", () => {
   it("leaves no pending timer after a normal send", async () => {
     const { logger } = createMemoryLogger();
     const { transport } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
     await sender.drain();
@@ -209,7 +235,7 @@ describe("createAlertSender", () => {
   it("leaves only the retry timer after a failed send", async () => {
     const { logger } = createMemoryLogger();
     const { transport } = createFakeTransport(() => Promise.reject(new Error("network down")));
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
     await sender.drain();
@@ -220,7 +246,7 @@ describe("createAlertSender", () => {
   it("keeps different keys independent", async () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "one", minRepeatIntervalMs: 60_000 });
     sender.sendAlert({ key: "b", text: "two", minRepeatIntervalMs: 60_000 });
@@ -232,7 +258,7 @@ describe("createAlertSender", () => {
   it("always sends when the interval is 0", async () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "one", minRepeatIntervalMs: 0 });
     sender.sendAlert({ key: "a", text: "two", minRepeatIntervalMs: 0 });
@@ -252,7 +278,7 @@ describe("createAlertSender", () => {
       });
       eventList.push(`end ${text}`);
     });
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "one", minRepeatIntervalMs: 0 });
     sender.sendAlert({ key: "b", text: "two", minRepeatIntervalMs: 0 });
@@ -275,7 +301,7 @@ describe("createAlertSender", () => {
     const { transport, sendText } = createFakeTransport((text) =>
       text.includes("first") ? Promise.reject(new Error("network down")) : Promise.resolve(),
     );
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     expect(() => {
       sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: 0 });
@@ -296,7 +322,7 @@ describe("createAlertSender", () => {
     const { transport } = createFakeTransport(() =>
       Promise.reject(new Error("request to https://api.telegram.org/bot123456:ABC-def_1/sendMessage failed")),
     );
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
     await sender.drain();
@@ -317,7 +343,7 @@ describe("createAlertSender", () => {
       });
       finishedCount += 1;
     });
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "one", minRepeatIntervalMs: 0 });
     sender.sendAlert({ key: "b", text: "two", minRepeatIntervalMs: 0 });
@@ -333,14 +359,14 @@ describe("createAlertSender", () => {
   it("drain resolves at once when nothing was sent", async () => {
     const { logger } = createMemoryLogger();
     const { transport } = createFakeTransport();
-    const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     await expect(sender.drain()).resolves.toBeUndefined();
   });
 
   it("only logs when Telegram is not configured and warns once at creation", async () => {
     const { logger, recordList } = createMemoryLogger();
-    const sender = createAlertSender({ telegram: null, logger });
+    const sender = createAlertSender({ transport: null, logger });
 
     expect(recordList).toHaveLength(1);
     expect(recordList[0]).toMatchObject({
@@ -357,7 +383,7 @@ describe("createAlertSender", () => {
 
   it("suppresses repeats without Telegram too, so the log is not flooded", async () => {
     const { logger, recordList } = createMemoryLogger();
-    const sender = createAlertSender({ telegram: null, logger });
+    const sender = createAlertSender({ transport: null, logger });
 
     sender.sendAlert({ key: "a", text: "one", minRepeatIntervalMs: 60_000 });
     sender.sendAlert({ key: "a", text: "two", minRepeatIntervalMs: 60_000 });
@@ -367,10 +393,10 @@ describe("createAlertSender", () => {
     expect(recordList.filter((record) => record.level === DEBUG_LEVEL)).toHaveLength(1);
   });
 
-  it("uses the given transport even when Telegram is not configured, without the disabled warning", async () => {
+  it("uses the given transport without the disabled warning", async () => {
     const { logger, recordList } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
-    const sender = createAlertSender({ telegram: null, logger, transport });
+    const sender = createAlertSender({ logger, transport });
 
     sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
     await sender.drain();
@@ -385,7 +411,7 @@ describe("createAlertSender", () => {
     it("retries a failed alert after 60 seconds and stops retrying after the success", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
       sender.sendAlert({ key: "a", text: "Address is disabled", minRepeatIntervalMs: 0 });
@@ -412,7 +438,7 @@ describe("createAlertSender", () => {
     it("replaces the text of a waiting alert with a new alert of the same key and sends no separate message", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
       sender.sendAlert({ key: "a", text: "old text", minRepeatIntervalMs: 0 });
@@ -436,7 +462,7 @@ describe("createAlertSender", () => {
     it("keeps a text that arrived while the retry was in flight and sends it on the next retry", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
       let finishSend: () => void = () => undefined;
 
       sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
@@ -465,7 +491,7 @@ describe("createAlertSender", () => {
     it("retries waiting alerts one by one in the order of their first failure", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
       sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
@@ -491,7 +517,7 @@ describe("createAlertSender", () => {
     it("does not make drain wait for future retries", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport(() => Promise.reject(new Error("network down")));
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
       await sender.drain();
@@ -503,7 +529,7 @@ describe("createAlertSender", () => {
     it("starts no retry timer while nothing waits and does not keep the process alive with the timer", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
       const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
 
       sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
@@ -526,7 +552,7 @@ describe("createAlertSender", () => {
     it("suppresses repeats as usual after a retry succeeded", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
       sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 3_600_000 });
@@ -563,7 +589,7 @@ describe("createAlertSender", () => {
       const { transport } = createFakeTransport(() =>
         Promise.reject(new Error("request to https://api.telegram.org/bot123456:ABC-def_1/sendMessage failed")),
       );
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 0 });
       await sender.drain();
@@ -609,7 +635,7 @@ describe("createAlertSender", () => {
     it("sends at 0, 1, 5 and 21 minutes and then once per hour for a stream every 5 seconds over three hours", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       const offsetList = await collectSendOffsetList(sender, sendText, {
         key: "a",
@@ -624,7 +650,7 @@ describe("createAlertSender", () => {
     it("starts the series again after more than 2 minutes without alerts of the key", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
       const startedAt = Date.now();
 
       await collectSendOffsetList(sender, sendText, {
@@ -658,7 +684,7 @@ describe("createAlertSender", () => {
     it("counts a suppressed alert as an arrival, so a steady stream keeps the series alive", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       sender.sendAlert({ key: "a", text: "x", minRepeatIntervalMs: 3_600_000 });
 
@@ -675,7 +701,7 @@ describe("createAlertSender", () => {
     it("keeps series of different keys independent", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       await collectSendOffsetList(sender, sendText, {
         key: "a",
@@ -701,7 +727,7 @@ describe("createAlertSender", () => {
     it("does not grow a base interval of one hour", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       const offsetList = await collectSendOffsetList(sender, sendText, {
         key: "a",
@@ -716,7 +742,7 @@ describe("createAlertSender", () => {
     it("keeps a base interval above one hour as it is", async () => {
       const { logger } = createMemoryLogger();
       const { transport, sendText } = createFakeTransport();
-      const sender = createAlertSender({ telegram: TELEGRAM, logger, transport });
+      const sender = createAlertSender({ logger, transport });
 
       const offsetList = await collectSendOffsetList(sender, sendText, {
         key: "a",

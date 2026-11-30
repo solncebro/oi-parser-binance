@@ -1,4 +1,4 @@
-import type { KlineWriteResult, RequestReport, SampleOutcome } from "../shared/oiParser.types.js";
+import type { KlineWriteResult, RequestReport, SampleOutcome, SweepResultEnum } from "../shared/oiParser.types.js";
 
 interface SummaryContext {
   symbolCount: number;
@@ -30,6 +30,7 @@ interface SampleSummary {
   pollGapP99Ms: number | null;
   valueAge: DurationSummary;
   minuteLateness: DurationSummary;
+  newMinuteFirstValueDelay: DurationSummary;
 }
 
 interface WriteSummary {
@@ -41,9 +42,16 @@ interface WriteSummary {
   durationP95Ms: number | null;
 }
 
+interface SweepSummary {
+  completedCount: number;
+  skippedByPauseCount: number;
+  skippedByUnfinishedCount: number;
+}
+
 interface MinuteSummarySnapshot {
   request: RequestSummary;
   sample: SampleSummary;
+  sweep: SweepSummary;
   write: WriteSummary;
   context: SummaryContext;
 }
@@ -53,7 +61,8 @@ interface MinuteSummary {
   recordSampleOutcome(outcome: SampleOutcome): void;
   recordWrite(result: KlineWriteResult): void;
   recordWriteFailure(): void;
+  recordSweepResult(result: SweepResultEnum): void;
   takeSnapshot(context: SummaryContext): MinuteSummarySnapshot;
 }
 
-export type { DurationSummary, MinuteSummary, MinuteSummarySnapshot, SummaryContext };
+export type { DurationSummary, MinuteSummary, MinuteSummarySnapshot, SummaryContext, SweepSummary };

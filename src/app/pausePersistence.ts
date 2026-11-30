@@ -15,7 +15,7 @@ function createAddressPauseState(savedUntil: number): AddressPauseState {
 }
 
 function createPausePersistence(args: CreatePausePersistenceArgs): PausePersistence {
-  const { store, alertSender, onSaveFailed } = args;
+  const { store, alertSender, onSaveFailed, onSaved } = args;
   const stateBySourceAddress = new Map<string, AddressPauseState>();
   let isStopping = false;
   let isStopped = false;
@@ -46,6 +46,14 @@ function createPausePersistence(args: CreatePausePersistenceArgs): PausePersiste
     }
   }
 
+  function notifySaved(sourceAddress: string): void {
+    try {
+      onSaved?.(sourceAddress);
+    } catch {
+      return;
+    }
+  }
+
   function scheduleRetry(state: AddressPauseState): void {
     if (isStopping || state.retryTimer !== null) {
       return;
@@ -71,6 +79,7 @@ function createPausePersistence(args: CreatePausePersistenceArgs): PausePersiste
       }
 
       state.savedUntil = Math.max(state.savedUntil, pause.pausedUntil);
+      notifySaved(pause.sourceAddress);
 
       if (state.pendingPause === pause) {
         state.pendingPause = null;

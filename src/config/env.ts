@@ -3,6 +3,8 @@ import { isIPv4 } from "node:net";
 import { z } from "zod";
 
 import { DEFAULT_HEARTBEAT_FILE_PATH } from "../shared/defaults.js";
+import { PollModeEnum } from "../shared/oiParser.types.js";
+import { MINUTE_MS } from "../shared/time.js";
 import type { AppConfig, IntegerSchemaArgs } from "./env.types.js";
 
 const VARIABLE_NAME_LIST = [
@@ -13,6 +15,11 @@ const VARIABLE_NAME_LIST = [
   "REQUEST_TIMEOUT_MS",
   "SYMBOL_REFRESH_INTERVAL_MS",
   "OBSERVATION_GAP_LIMIT_MS",
+  "POLL_MODE",
+  "DENSE_WINDOW_START_MS",
+  "DENSE_WINDOW_END_MS",
+  "DENSE_SWEEP_SHARE_PERCENT",
+  "SWEEP_END_GUARD_MS",
   "FLUSH_INTERVAL_MS",
   "TELEGRAM_BOT_TOKEN",
   "TELEGRAM_CHAT_ID_LIST",
@@ -26,6 +33,10 @@ const MAX_WEIGHT_PAUSE_THRESHOLD = 2250;
 const MIN_PAUSE_MARGIN_OVER_BUDGET = 50;
 const DEFAULT_WEIGHT_BUDGET_PER_ADDRESS = 2100;
 const DEFAULT_WEIGHT_PAUSE_THRESHOLD = 2250;
+const DEFAULT_DENSE_WINDOW_START_MS = 1600;
+const DEFAULT_DENSE_WINDOW_END_MS = 10000;
+const DEFAULT_DENSE_SWEEP_SHARE_PERCENT = 50;
+const DEFAULT_SWEEP_END_GUARD_MS = 2000;
 const LOG_LEVEL_LIST = ["fatal", "error", "warn", "info", "debug", "trace"] as const;
 
 function splitCommaList(value: string): string[] {
@@ -88,6 +99,13 @@ const environmentSchema = z
     REQUEST_TIMEOUT_MS: createIntegerSchema({ min: 1000, max: 60000 }).default(10000),
     SYMBOL_REFRESH_INTERVAL_MS: createIntegerSchema({ min: 10000, max: 3600000 }).default(300000),
     OBSERVATION_GAP_LIMIT_MS: createIntegerSchema({ min: 1000, max: 600000 }).default(30000),
+    POLL_MODE: z
+      .enum(PollModeEnum, { error: `must be one of: ${Object.values(PollModeEnum).join(", ")}` })
+      .default(PollModeEnum.Sweep),
+    DENSE_WINDOW_START_MS: createIntegerSchema({ min: 0, max: MINUTE_MS - 1 }).default(DEFAULT_DENSE_WINDOW_START_MS),
+    DENSE_WINDOW_END_MS: createIntegerSchema({ min: 1, max: MINUTE_MS - 1 }).default(DEFAULT_DENSE_WINDOW_END_MS),
+    DENSE_SWEEP_SHARE_PERCENT: createIntegerSchema({ min: 1, max: 100 }).default(DEFAULT_DENSE_SWEEP_SHARE_PERCENT),
+    SWEEP_END_GUARD_MS: createIntegerSchema({ min: 0, max: MINUTE_MS / 2 }).default(DEFAULT_SWEEP_END_GUARD_MS),
     FLUSH_INTERVAL_MS: createIntegerSchema({ min: 100, max: 60000 }).default(1000),
     TELEGRAM_BOT_TOKEN: z.string().optional(),
     TELEGRAM_CHAT_ID_LIST: createCommaListSchema("chat ids").optional(),
@@ -101,6 +119,23 @@ const environmentSchema = z
         code: "custom",
         path: ["WEIGHT_PAUSE_THRESHOLD"],
         message: `must be at least WEIGHT_BUDGET_PER_ADDRESS + ${String(MIN_PAUSE_MARGIN_OVER_BUDGET)}`,
+      });
+    }
+
+    if (environment.DENSE_WINDOW_START_MS >= environment.DENSE_WINDOW_END_MS) {
+      context.addIssue({
+        code: "custom",
+        path: ["DENSE_WINDOW_END_MS"],
+        message: "must be greater than DENSE_WINDOW_START_MS",
+      });
+    }
+
+    if (environment.DENSE_WINDOW_END_MS >= MINUTE_MS - environment.SWEEP_END_GUARD_MS) {
+      context.addIssue({
+        code: "custom",
+        path: ["SWEEP_END_GUARD_MS"],
+        message:
+          "must leave room after DENSE_WINDOW_END_MS: DENSE_WINDOW_END_MS + SWEEP_END_GUARD_MS must be below 60000",
       });
     }
 
@@ -167,6 +202,11 @@ function loadConfig(environment: NodeJS.ProcessEnv): AppConfig {
     requestTimeoutMs: parsed.REQUEST_TIMEOUT_MS,
     symbolRefreshIntervalMs: parsed.SYMBOL_REFRESH_INTERVAL_MS,
     observationGapLimitMs: parsed.OBSERVATION_GAP_LIMIT_MS,
+    pollMode: parsed.POLL_MODE,
+    denseWindowStartMs: parsed.DENSE_WINDOW_START_MS,
+    denseWindowEndMs: parsed.DENSE_WINDOW_END_MS,
+    denseSweepSharePercent: parsed.DENSE_SWEEP_SHARE_PERCENT,
+    sweepEndGuardMs: parsed.SWEEP_END_GUARD_MS,
     flushIntervalMs: parsed.FLUSH_INTERVAL_MS,
     telegram,
     logLevel: parsed.LOG_LEVEL,

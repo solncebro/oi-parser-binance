@@ -7,6 +7,8 @@ import type {
   StoredAddressPause,
 } from "../database/addressPauseStore.types.js";
 import type { KlineFlusher } from "../database/klineFlusher.types.js";
+import type { CreateDataLagQueryArgs, DataLagQuery } from "../health/dataLagQuery.types.js";
+import type { BotDatabase, CreateBotDatabaseArgs } from "../bot/botDatabase.types.js";
 import type { HealthMonitor } from "../health/healthMonitor.types.js";
 import type { SummaryContext } from "../health/minuteSummary.types.js";
 import type { AddressLimiter } from "../polling/addressLimiter.types.js";
@@ -36,11 +38,21 @@ interface AddressPauseStoreFactory {
   (args: CreateAddressPauseStoreArgs): AddressPauseStore;
 }
 
+interface BotDatabaseFactory {
+  (args: CreateBotDatabaseArgs): BotDatabase;
+}
+
+interface DataLagQueryFactory {
+  (args: CreateDataLagQueryArgs): DataLagQuery;
+}
+
 interface AppDependencies {
   createClient: ClientFactory;
   readInterfaceAddressList: InterfaceAddressReader;
   alertTransport: AlertTransport | null;
   createAddressPauseStore?: AddressPauseStoreFactory;
+  createBotDatabase?: BotDatabaseFactory;
+  createDataLagQuery?: DataLagQueryFactory;
   databaseRetryMs?: number;
   databaseNotReadyAlertAfterMs?: number;
 }
@@ -91,10 +103,12 @@ interface AssemblePartsArgs {
 
 export type {
   AddressPauseStoreFactory,
+  BotDatabaseFactory,
   AddressRuntime,
   AssembledParts,
   AssemblePartsArgs,
   CreateOiParserAppArgs,
   DatabaseReadyState,
+  DataLagQueryFactory,
   OiParserApp,
 };

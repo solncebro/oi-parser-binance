@@ -1,4 +1,5 @@
 import { computePercentile } from "./percentile.js";
+import { SweepResultEnum } from "../shared/oiParser.types.js";
 import type { KlineWriteResult, RequestReport, SampleOutcome } from "../shared/oiParser.types.js";
 import type { DurationSummary, MinuteSummary, MinuteSummarySnapshot, SummaryContext } from "./minuteSummary.types.js";
 
@@ -36,6 +37,11 @@ function createMinuteSummary(): MinuteSummary {
   let pollGapList: number[] = [];
   let valueAgeList: number[] = [];
   let minuteLatenessList: number[] = [];
+  let newMinuteFirstValueDelayList: number[] = [];
+
+  let completedSweepCount = 0;
+  let skippedByPauseSweepCount = 0;
+  let skippedByUnfinishedSweepCount = 0;
 
   let writeCount = 0;
   let writeFailureCount = 0;
@@ -82,6 +88,25 @@ function createMinuteSummary(): MinuteSummary {
     if (outcome.minuteLatenessMs !== null) {
       minuteLatenessList.push(outcome.minuteLatenessMs);
     }
+
+    if (outcome.newMinuteFirstValueDelayMs !== null) {
+      newMinuteFirstValueDelayList.push(outcome.newMinuteFirstValueDelayMs);
+    }
+  }
+
+  function recordSweepResult(result: SweepResultEnum): void {
+    switch (result) {
+      case SweepResultEnum.Completed:
+        completedSweepCount += 1;
+
+        return;
+      case SweepResultEnum.SkippedByPause:
+        skippedByPauseSweepCount += 1;
+
+        return;
+      case SweepResultEnum.SkippedByUnfinished:
+        skippedByUnfinishedSweepCount += 1;
+    }
   }
 
   function recordWrite(result: KlineWriteResult): void {
@@ -109,6 +134,10 @@ function createMinuteSummary(): MinuteSummary {
     pollGapList = [];
     valueAgeList = [];
     minuteLatenessList = [];
+    newMinuteFirstValueDelayList = [];
+    completedSweepCount = 0;
+    skippedByPauseSweepCount = 0;
+    skippedByUnfinishedSweepCount = 0;
     writeCount = 0;
     writeFailureCount = 0;
     upsertRowCount = 0;
@@ -135,6 +164,12 @@ function createMinuteSummary(): MinuteSummary {
         pollGapP99Ms: computePercentile(pollGapList, P99_PERCENT),
         valueAge: summarizeDuration(valueAgeList),
         minuteLateness: summarizeDuration(minuteLatenessList),
+        newMinuteFirstValueDelay: summarizeDuration(newMinuteFirstValueDelayList),
+      },
+      sweep: {
+        completedCount: completedSweepCount,
+        skippedByPauseCount: skippedByPauseSweepCount,
+        skippedByUnfinishedCount: skippedByUnfinishedSweepCount,
       },
       write: {
         count: writeCount,
@@ -152,7 +187,7 @@ function createMinuteSummary(): MinuteSummary {
     return snapshot;
   }
 
-  return { recordRequest, recordSampleOutcome, recordWrite, recordWriteFailure, takeSnapshot };
+  return { recordRequest, recordSampleOutcome, recordWrite, recordWriteFailure, recordSweepResult, takeSnapshot };
 }
 
 export { createMinuteSummary };

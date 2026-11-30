@@ -50,15 +50,23 @@ function createStubHealthMonitor(): StubHealthMonitor {
     handleSampleOutcome: () => undefined,
     handleWriteSucceeded: () => undefined,
     handleWriteFailed: () => undefined,
+    handleSweepResult: () => undefined,
+    handleSweepScheduleUnavailable: () => undefined,
+    handleSweepScheduleRestored: () => undefined,
     handleAddressStateChanged: () => undefined,
     handleClockDrift: (driftMs) => {
       clockDriftList.push(driftMs);
     },
     handleBufferOverflow: () => undefined,
     handleDatabaseNotReady: () => undefined,
+    handleDatabaseReady: () => undefined,
     handlePauseSaveFailed: () => undefined,
+    handlePauseSaved: () => undefined,
+    handleDataLag: () => undefined,
     handleFatalError: () => undefined,
     announceStarted: () => undefined,
+    getActiveProblemList: () => [],
+    getRecentEventList: () => [],
   };
 }
 

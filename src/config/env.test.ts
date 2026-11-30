@@ -34,6 +34,11 @@ describe("loadConfig defaults", () => {
       requestTimeoutMs: 10000,
       symbolRefreshIntervalMs: 300000,
       observationGapLimitMs: 30000,
+      pollMode: "sweep",
+      denseWindowStartMs: 1600,
+      denseWindowEndMs: 10000,
+      denseSweepSharePercent: 50,
+      sweepEndGuardMs: 2000,
       flushIntervalMs: 1000,
       telegram: null,
       logLevel: "info",
@@ -61,6 +66,11 @@ describe("loadConfig defaults", () => {
         REQUEST_TIMEOUT_MS: "5000",
         SYMBOL_REFRESH_INTERVAL_MS: "60000",
         OBSERVATION_GAP_LIMIT_MS: "20000",
+        POLL_MODE: "round",
+        DENSE_WINDOW_START_MS: "3000",
+        DENSE_WINDOW_END_MS: "9000",
+        DENSE_SWEEP_SHARE_PERCENT: "70",
+        SWEEP_END_GUARD_MS: "1500",
         FLUSH_INTERVAL_MS: "500",
         TELEGRAM_BOT_TOKEN: BOT_TOKEN_VALUE,
         TELEGRAM_CHAT_ID_LIST: "-100200, 300",
@@ -78,6 +88,11 @@ describe("loadConfig defaults", () => {
       requestTimeoutMs: 5000,
       symbolRefreshIntervalMs: 60000,
       observationGapLimitMs: 20000,
+      pollMode: "round",
+      denseWindowStartMs: 3000,
+      denseWindowEndMs: 9000,
+      denseSweepSharePercent: 70,
+      sweepEndGuardMs: 1500,
       flushIntervalMs: 500,
       telegram: { botToken: BOT_TOKEN_VALUE, chatIdList: ["-100200", "300"] },
       logLevel: "debug",
@@ -469,5 +484,51 @@ describe("loadConfig whitespace-only values", () => {
     expect(getErrorMessage(createEnvironment({ TELEGRAM_BOT_TOKEN: "  ", TELEGRAM_CHAT_ID_LIST: "1" }))).toContain(
       "TELEGRAM_BOT_TOKEN",
     );
+  });
+});
+
+describe("loadConfig sweep polling settings", () => {
+  it("accepts both polling modes and rejects another value", () => {
+    expect(loadConfig(createEnvironment({ POLL_MODE: "sweep" })).pollMode).toBe("sweep");
+    expect(loadConfig(createEnvironment({ POLL_MODE: "round" })).pollMode).toBe("round");
+    expect(getErrorMessage(createEnvironment({ POLL_MODE: "burst" }))).toContain("POLL_MODE");
+  });
+
+  it("accepts dense window bounds and rejects values outside them", () => {
+    expect(
+      loadConfig(createEnvironment({ DENSE_WINDOW_START_MS: "0", DENSE_WINDOW_END_MS: "1" })).denseWindowStartMs,
+    ).toBe(0);
+    expect(getErrorMessage(createEnvironment({ DENSE_WINDOW_START_MS: "-1" }))).toContain("DENSE_WINDOW_START_MS");
+    expect(getErrorMessage(createEnvironment({ DENSE_WINDOW_END_MS: "60000" }))).toContain("DENSE_WINDOW_END_MS");
+    expect(getErrorMessage(createEnvironment({ SWEEP_END_GUARD_MS: "30001" }))).toContain("SWEEP_END_GUARD_MS");
+    expect(getErrorMessage(createEnvironment({ SWEEP_END_GUARD_MS: "x" }))).toContain("SWEEP_END_GUARD_MS");
+  });
+
+  it("accepts the dense share bounds and rejects values outside them", () => {
+    expect(loadConfig(createEnvironment({ DENSE_SWEEP_SHARE_PERCENT: "1" })).denseSweepSharePercent).toBe(1);
+    expect(loadConfig(createEnvironment({ DENSE_SWEEP_SHARE_PERCENT: "100" })).denseSweepSharePercent).toBe(100);
+    expect(getErrorMessage(createEnvironment({ DENSE_SWEEP_SHARE_PERCENT: "0" }))).toContain(
+      "DENSE_SWEEP_SHARE_PERCENT",
+    );
+    expect(getErrorMessage(createEnvironment({ DENSE_SWEEP_SHARE_PERCENT: "101" }))).toContain(
+      "DENSE_SWEEP_SHARE_PERCENT",
+    );
+    expect(getErrorMessage(createEnvironment({ DENSE_SWEEP_SHARE_PERCENT: "x" }))).toContain(
+      "DENSE_SWEEP_SHARE_PERCENT",
+    );
+  });
+
+  it("requires the dense window start to be before its end", () => {
+    expect(getErrorMessage(createEnvironment({ DENSE_WINDOW_START_MS: "10000" }))).toContain("DENSE_WINDOW_END_MS");
+    expect(getErrorMessage(createEnvironment({ DENSE_WINDOW_START_MS: "12000" }))).toContain("DENSE_WINDOW_END_MS");
+  });
+
+  it("requires the dense window end to be before the end guard", () => {
+    expect(getErrorMessage(createEnvironment({ DENSE_WINDOW_END_MS: "58500", SWEEP_END_GUARD_MS: "1500" }))).toContain(
+      "SWEEP_END_GUARD_MS",
+    );
+    expect(
+      loadConfig(createEnvironment({ DENSE_WINDOW_END_MS: "58000", SWEEP_END_GUARD_MS: "1500" })).denseWindowEndMs,
+    ).toBe(58000);
   });
 });

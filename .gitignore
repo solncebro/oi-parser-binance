@@ -15,3 +15,5 @@ coverage
 !.yarn/versions
 docs/private/
 .claude/rules/private-*.md
+
+docs/*-access-plan.md

@@ -5,7 +5,12 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 
-import { AddressPauseReasonEnum, ExchangeOutcomeEnum } from "../shared/oiParser.types.js";
+import {
+  AddressPauseReasonEnum,
+  AlertDecisionEnum,
+  ExchangeOutcomeEnum,
+  SweepResultEnum,
+} from "../shared/oiParser.types.js";
 import type { AddressStateChange, AlertSender, RequestReport } from "../shared/oiParser.types.js";
 import { createAlertSender } from "../telegram/alertSender.js";
 import {
@@ -39,7 +44,9 @@ const SNAPSHOT: MinuteSummarySnapshot = {
     pollGapP99Ms: null,
     valueAge: { medianMs: null, p95Ms: null },
     minuteLateness: { medianMs: null, p95Ms: null },
+    newMinuteFirstValueDelay: { medianMs: null, p95Ms: null },
   },
+  sweep: { completedCount: 0, skippedByPauseCount: 0, skippedByUnfinishedCount: 0 },
   write: {
     count: 0,
     failureCount: 0,
@@ -62,9 +69,25 @@ function createFakeSummary() {
   const recordSampleOutcome = vi.fn();
   const recordWrite = vi.fn();
   const recordWriteFailure = vi.fn();
-  const summary: MinuteSummary = { recordRequest, recordSampleOutcome, recordWrite, recordWriteFailure, takeSnapshot };
+  const recordSweepResult = vi.fn();
+  const summary: MinuteSummary = {
+    recordRequest,
+    recordSampleOutcome,
+    recordWrite,
+    recordWriteFailure,
+    recordSweepResult,
+    takeSnapshot,
+  };
 
-  return { summary, takeSnapshot, recordRequest, recordSampleOutcome, recordWrite, recordWriteFailure };
+  return {
+    summary,
+    takeSnapshot,
+    recordRequest,
+    recordSampleOutcome,
+    recordWrite,
+    recordWriteFailure,
+    recordSweepResult,
+  };
 }
 
 function createRequestReport(outcome: ExchangeOutcomeEnum): RequestReport {
@@ -123,24 +146,27 @@ describe("createHealthMonitor", () => {
   function createMonitor(overrides: CreateMonitorOverrides) {
     const memoryLogger = createMemoryLogger();
     const fakeSummary = createFakeSummary();
-    const sendAlert = vi.fn<AlertSender["sendAlert"]>();
+    const sendAlert = vi.fn<AlertSender["sendAlert"]>(() => AlertDecisionEnum.Sent);
+    const resetKey = vi.fn<AlertSender["resetKey"]>();
     const readDiskFreePercent = vi.fn(overrides.readDiskFreePercent ?? (() => Promise.resolve(80)));
     const getSummaryContext = vi.fn(overrides.getSummaryContext ?? (() => CONTEXT));
 
     monitor = createHealthMonitor({
       summary: fakeSummary.summary,
-      alertSender: overrides.alertSender ?? { sendAlert },
+      alertSender: overrides.alertSender ?? { sendAlert, resetKey },
       logger: memoryLogger.logger,
       appVersion: "1.2.3",
       heartbeatFilePath,
       getSummaryContext,
       readDiskFreePercent,
       observationGapLimitMs: overrides.observationGapLimitMs ?? 30_000,
+      onMinuteSnapshot: overrides.onMinuteSnapshot,
     });
 
     return {
       monitor,
       sendAlert,
+      resetKey,
       readDiskFreePercent,
       getSummaryContext,
       recordList: memoryLogger.recordList,
@@ -149,6 +175,7 @@ describe("createHealthMonitor", () => {
       recordSampleOutcome: fakeSummary.recordSampleOutcome,
       recordWrite: fakeSummary.recordWrite,
       recordWriteFailure: fakeSummary.recordWriteFailure,
+      recordSweepResult: fakeSummary.recordSweepResult,
     };
   }
 
@@ -177,6 +204,38 @@ describe("createHealthMonitor", () => {
       await vi.advanceTimersByTimeAsync(1);
 
       expect(recordList.filter((record) => record.msg === "minute summary")).toHaveLength(2);
+    });
+  });
+
+  describe("minute snapshot handler", () => {
+    it("receives every minute snapshot", async () => {
+      const onMinuteSnapshot = vi.fn();
+      const { monitor: current } = createMonitor({ onMinuteSnapshot });
+
+      current.start();
+      await vi.advanceTimersByTimeAsync(40_000);
+
+      expect(onMinuteSnapshot).toHaveBeenCalledTimes(1);
+      expect(onMinuteSnapshot).toHaveBeenCalledWith(SNAPSHOT);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(onMinuteSnapshot).toHaveBeenCalledTimes(2);
+    });
+
+    it("ignores an exception from the handler: the summary is still logged, the gap check runs and the next pass fires", async () => {
+      const { monitor: current, recordList } = createMonitor({
+        onMinuteSnapshot: () => {
+          throw new Error("handler failed");
+        },
+      });
+
+      current.start();
+      await vi.advanceTimersByTimeAsync(40_000);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(recordList.filter((record) => record.msg === "minute summary")).toHaveLength(2);
+      expect(recordList.filter((record) => record.msg === "minute summary failed")).toHaveLength(0);
     });
   });
 
@@ -319,6 +378,7 @@ describe("createHealthMonitor", () => {
         pollGapMs: null,
         valueAgeMs: null,
         minuteLatenessMs: null,
+        newMinuteFirstValueDelayMs: null,
       };
       const writeResult = { upsertRowCount: 1, updateOnlyRowCount: 0, durationMs: 5 };
 
@@ -462,7 +522,6 @@ describe("createHealthMonitor", () => {
         const memoryLogger = createMemoryLogger();
         const scripted = createScriptedTransport();
         const sender = createAlertSender({
-          telegram: { botToken: "123456:ABC-def_1", chatIdList: ["1"] },
           logger: memoryLogger.logger,
           transport: scripted.transport,
         });
@@ -786,6 +845,34 @@ describe("createHealthMonitor", () => {
 
       expect(sendAlert).toHaveBeenNthCalledWith(1, expected);
       expect(sendAlert).toHaveBeenNthCalledWith(2, expected);
+    });
+  });
+
+  describe("sweep polling", () => {
+    it("passes the sweep result to the summary", () => {
+      const { monitor: current, recordSweepResult } = createMonitor({});
+
+      current.handleSweepResult(SweepResultEnum.SkippedByPause);
+
+      expect(recordSweepResult).toHaveBeenCalledWith(SweepResultEnum.SkippedByPause);
+    });
+
+    it("raises one problem when the schedule is unavailable and clears it when it is back", () => {
+      const { monitor: current, sendAlert } = createMonitor({});
+
+      current.handleSweepScheduleUnavailable("600 symbols do not fit into the budget");
+
+      expect(sendAlert).toHaveBeenCalledTimes(1);
+      expect(sendAlert).toHaveBeenCalledWith({
+        key: "sweep-schedule-unavailable",
+        text: "Sweep polling is unavailable, falling back to round polling: 600 symbols do not fit into the budget",
+        minRepeatIntervalMs: 3_600_000,
+      });
+      expect(current.getActiveProblemList().map((problem) => problem.key)).toEqual(["sweep-schedule-unavailable"]);
+
+      current.handleSweepScheduleRestored();
+
+      expect(current.getActiveProblemList()).toEqual([]);
     });
   });
 

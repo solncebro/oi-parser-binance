@@ -9,6 +9,7 @@ interface SymbolQueue {
   requestRetry(symbol: string): void;
   excludeUntilRefresh(symbol: string): void;
   getSize(): number;
+  getTakeableSymbolList(): string[];
 }
 
 export type { SymbolListDiff, SymbolQueue };

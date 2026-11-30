@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { AppConfig } from "../config/env.types.js";
 import { createMemoryLogger } from "../health/memoryLogger.testHelper.js";
 import { createOiParserApp } from "./oiParserApp.js";
+import { PollModeEnum } from "../shared/oiParser.types.js";
 import { MINUTE_MS } from "../shared/time.js";
 import type { AppHarness, CreateAppHarnessArgs, ExpectedKline, WaitUntilArgs } from "./appHarness.testHelper.types.js";
 import type { ScriptedPollStep } from "./scriptedExchange.testHelper.types.js";
@@ -20,13 +21,18 @@ function createAppHarness(args: CreateAppHarnessArgs): AppHarness {
   const config: AppConfig = {
     databaseUrl: args.databaseUrl,
     sourceAddressList: args.sourceAddressList,
-    weightBudgetPerAddress: 2399,
+    weightBudgetPerAddress: args.weightBudgetPerAddress ?? 2399,
     weightPauseThreshold: 2400,
     requestTimeoutMs: 1000,
     symbolRefreshIntervalMs: args.symbolRefreshIntervalMs ?? 600_000,
     observationGapLimitMs: 30_000,
+    pollMode: args.pollMode ?? PollModeEnum.Round,
+    denseWindowStartMs: 1600,
+    denseWindowEndMs: 10000,
+    denseSweepSharePercent: 50,
+    sweepEndGuardMs: 2000,
     flushIntervalMs: args.flushIntervalMs ?? 100,
-    telegram: null,
+    telegram: args.telegram ?? null,
     logLevel: "debug",
     appVersion: "test",
     heartbeatFilePath,
@@ -42,15 +48,20 @@ function createAppHarness(args: CreateAppHarnessArgs): AppHarness {
       },
       readInterfaceAddressList: () => args.interfaceAddressList,
       createAddressPauseStore: args.createAddressPauseStore,
+      createBotDatabase: args.createBotDatabase,
+      createDataLagQuery: args.createDataLagQuery,
       databaseRetryMs: args.databaseRetryMs,
       databaseNotReadyAlertAfterMs: args.databaseNotReadyAlertAfterMs,
-      alertTransport: args.alertTransport ?? {
-        sendText: (text) => {
-          alertTextList.push(text);
+      alertTransport:
+        args.isAlertSentByTelegramBot === true
+          ? null
+          : (args.alertTransport ?? {
+              sendText: (text) => {
+                alertTextList.push(text);
 
-          return Promise.resolve();
-        },
-      },
+                return Promise.resolve();
+              },
+            }),
     },
   });
 

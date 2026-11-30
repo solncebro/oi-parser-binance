@@ -10,7 +10,6 @@ import {
   runAlertStream,
 } from "./alertSender.rules.testHelper.js";
 
-const TELEGRAM = { botToken: "123456:ABC-def_1", chatIdList: ["1"] };
 const START_TIME = 1_795_850_000_000;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
@@ -18,7 +17,7 @@ const HOUR_MS = 3_600_000;
 function createSenderWithTransport() {
   const { logger } = createMemoryLogger();
   const scripted = createScriptedTransport();
-  const sender = createAlertSender({ telegram: TELEGRAM, logger, transport: scripted.transport });
+  const sender = createAlertSender({ logger, transport: scripted.transport });
 
   return { sender, ...scripted };
 }
