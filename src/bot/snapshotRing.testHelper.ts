@@ -9,6 +9,7 @@ function createSnapshot(args: CreateSnapshotArgs): MinuteSummarySnapshot {
       countByAddress: args.countByAddress ?? {},
       maxUsedWeightByAddress: args.maxUsedWeightByAddress ?? {},
       duration: { medianMs: null, p95Ms: null },
+      durationMaxMs: null,
     },
     sample: {
       newValueCount: 0,
@@ -20,9 +21,15 @@ function createSnapshot(args: CreateSnapshotArgs): MinuteSummarySnapshot {
       pollGapP99Ms: null,
       valueAge: { medianMs: null, p95Ms: null },
       minuteLateness: { medianMs: null, p95Ms: null },
-      newMinuteFirstValueDelay: { medianMs: null, p95Ms: null },
+      newMinuteValueAge: { medianMs: null, p95Ms: null },
+      newMinuteValueCoinCount: 0,
     },
-    sweep: { completedCount: 0, skippedByPauseCount: 0, skippedByUnfinishedCount: 0 },
+    sweep: {
+      completedCount: 0,
+      skippedByPauseCount: 0,
+      carriedOverCount: 0,
+      sweepDuration: { maxMs: null, p95Ms: null },
+    },
     write: {
       count: 0,
       failureCount: args.failureCount ?? 0,

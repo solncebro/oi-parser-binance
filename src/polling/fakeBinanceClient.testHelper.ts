@@ -52,6 +52,7 @@ function createFakeBinanceClient(args: CreateFakeBinanceClientArgs = {}): FakeBi
   const requestedSymbolList: string[] = [];
   const requestTimeList: number[] = [];
   let isHanging = false;
+  let responseDelayMs = 0;
 
   function fetchOpenInterest(symbol: string): Promise<ExchangeResponse<OpenInterestReading>> {
     requestedSymbolList.push(symbol);
@@ -66,6 +67,14 @@ function createFakeBinanceClient(args: CreateFakeBinanceClientArgs = {}): FakeBi
     if (isHanging) {
       return new Promise((resolve) => {
         pendingRequestList.push({ symbol, resolve });
+      });
+    }
+
+    if (responseDelayMs > 0) {
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(createOpenInterestOkResponse(symbol));
+        }, responseDelayMs);
       });
     }
 
@@ -95,6 +104,9 @@ function createFakeBinanceClient(args: CreateFakeBinanceClientArgs = {}): FakeBi
     },
     enqueueThrow(error: Error): void {
       replyQueueList.push(() => Promise.reject(error));
+    },
+    setResponseDelayMs(delayMs: number): void {
+      responseDelayMs = delayMs;
     },
     hangAll(): void {
       isHanging = true;

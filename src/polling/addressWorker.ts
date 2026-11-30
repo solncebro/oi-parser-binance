@@ -26,7 +26,10 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
   let nextSendAt = 0;
   let stepTimer: NodeJS.Timeout | null = null;
   let sweepTimer: NodeJS.Timeout | null = null;
-  let sweepPromise: Promise<void> | null = null;
+  let pendingSymbolList: string[] = [];
+  let pendingSymbolSet = new Set<string>();
+  const sweepInFlightSymbolSet = new Set<string>();
+  let openSweepStartList: number[] = [];
   let sweepOffsetList: number[] = [];
   let scheduledSymbolCount = 0;
   let lastTargetAt = 0;
@@ -191,75 +194,131 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
     return true;
   }
 
-  function trackSweepRequest(symbol: string): Promise<boolean> {
-    const trackedPromise: Promise<boolean> = performSweepRequest(symbol)
+  function clearSweepQueue(): void {
+    pendingSymbolList = [];
+    pendingSymbolSet.clear();
+  }
+
+  function discardSweepQueue(): void {
+    clearSweepQueue();
+    openSweepStartList = [];
+  }
+
+  function abandonSweeps(activeSweep: SweepSettings): void {
+    const abandonedCount = openSweepStartList.length;
+
+    discardSweepQueue();
+
+    if (!isRunning) {
+      return;
+    }
+
+    for (let index = 0; index < abandonedCount; index += 1) {
+      activeSweep.onSweepResult(SweepResultEnum.SkippedByPause);
+    }
+  }
+
+  function finishDrainedSweeps(activeSweep: SweepSettings): void {
+    if (openSweepStartList.length === 0 || pendingSymbolList.length > 0 || sweepInFlightSymbolSet.size > 0) {
+      return;
+    }
+
+    const finishedAt = Date.now();
+    const finishedStartList = openSweepStartList;
+
+    openSweepStartList = [];
+
+    for (const startedAt of finishedStartList) {
+      activeSweep.onSweepResult(SweepResultEnum.Completed);
+      activeSweep.onSweepDuration(finishedAt - startedAt);
+    }
+  }
+
+  function pumpSweepQueue(activeSweep: SweepSettings): void {
+    if (!isRunning) {
+      return;
+    }
+
+    const maxLaneCount = Math.max(1, activeSweep.maxInFlightCount - 1);
+
+    while (pendingSymbolList.length > 0 && sweepInFlightSymbolSet.size < maxLaneCount) {
+      if (!channel.isSendAllowed()) {
+        abandonSweeps(activeSweep);
+
+        return;
+      }
+
+      const symbol = pendingSymbolList.shift();
+
+      if (symbol === undefined) {
+        break;
+      }
+
+      pendingSymbolSet.delete(symbol);
+
+      if (queue.isTakeable(symbol)) {
+        trackSweepRequest(symbol, activeSweep);
+      }
+    }
+
+    finishDrainedSweeps(activeSweep);
+  }
+
+  function trackSweepRequest(symbol: string, activeSweep: SweepSettings): void {
+    sweepInFlightSymbolSet.add(symbol);
+
+    const trackedPromise: Promise<void> = performSweepRequest(symbol)
       .catch((error: unknown) => {
         logger.error({ err: error, symbol }, "Open interest request handling failed");
 
         return true;
+      })
+      .then((isAnswered) => {
+        sweepInFlightSymbolSet.delete(symbol);
+
+        if (!isAnswered) {
+          abandonSweeps(activeSweep);
+        }
+
+        pumpSweepQueue(activeSweep);
+      })
+      .catch((error: unknown) => {
+        logger.error({ err: error }, "Open interest sweep failed");
       })
       .finally(() => {
         inFlightPromiseSet.delete(trackedPromise);
       });
 
     inFlightPromiseSet.add(trackedPromise);
-
-    return trackedPromise;
-  }
-
-  async function executeSweep(symbolList: string[], maxInFlightCount: number): Promise<boolean> {
-    const laneCount = Math.min(Math.max(1, maxInFlightCount - 1), symbolList.length);
-    let nextIndex = 0;
-    let isInterrupted = false;
-
-    async function runLane(): Promise<void> {
-      while (isRunning && !isInterrupted) {
-        const symbol = symbolList[nextIndex];
-
-        if (symbol === undefined) {
-          return;
-        }
-
-        nextIndex += 1;
-
-        if (!(await trackSweepRequest(symbol))) {
-          isInterrupted = true;
-        }
-      }
-    }
-
-    await Promise.all(Array.from({ length: laneCount }, () => runLane()));
-
-    return !isInterrupted;
   }
 
   function launchSweep(activeSweep: SweepSettings): void {
-    if (sweepPromise !== null) {
-      activeSweep.onSweepResult(SweepResultEnum.SkippedByUnfinished);
-
-      return;
-    }
-
     if (!channel.isSendAllowed()) {
+      abandonSweeps(activeSweep);
       activeSweep.onSweepResult(SweepResultEnum.SkippedByPause);
 
       return;
     }
 
-    const trackedPromise: Promise<void> = executeSweep(queue.getTakeableSymbolList(), activeSweep.maxInFlightCount)
-      .then((isCompleted) => {
-        if (isRunning) {
-          activeSweep.onSweepResult(isCompleted ? SweepResultEnum.Completed : SweepResultEnum.SkippedByPause);
-        }
-      })
-      .catch((error: unknown) => {
-        logger.error({ err: error }, "Open interest sweep failed");
-      })
-      .finally(() => {
-        sweepPromise = null;
-      });
+    const takeableSymbolList = queue.getTakeableSymbolList();
+    const takeableSymbolSet = new Set(takeableSymbolList);
 
-    sweepPromise = trackedPromise;
+    pendingSymbolList = pendingSymbolList.filter((symbol) => takeableSymbolSet.has(symbol));
+    pendingSymbolSet = new Set(pendingSymbolList);
+
+    if (pendingSymbolList.length > 0) {
+      activeSweep.onSweepCarriedOver(pendingSymbolList.length);
+    }
+
+    for (const symbol of takeableSymbolList) {
+      if (!pendingSymbolSet.has(symbol) && !sweepInFlightSymbolSet.has(symbol)) {
+        pendingSymbolList.push(symbol);
+        pendingSymbolSet.add(symbol);
+      }
+    }
+
+    openSweepStartList.push(Date.now());
+    pumpSweepQueue(activeSweep);
   }
 
   function prepareSchedule(activeSweep: SweepSettings): SchedulePreparationEnum {
@@ -320,6 +379,7 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
     }
 
     isInFallback = true;
+    discardSweepQueue();
     logger.warn({ detail: fallbackDetail }, "Sweep schedule is unavailable, falling back to round polling");
     activeSweep.onScheduleUnavailable(fallbackDetail);
     startRound();

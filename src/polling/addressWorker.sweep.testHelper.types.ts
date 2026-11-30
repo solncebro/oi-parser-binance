@@ -20,6 +20,8 @@ interface SweepFixture {
   eventsList: RecordedChannelEvents[];
   queue: SymbolQueue;
   resultListByAddress: SweepResultEnum[][];
+  durationListByAddress: number[][];
+  carriedOverListByAddress: number[][];
   unavailableDetailList: string[];
   restoredCount: RestoredCounter;
   logLineList: Record<string, unknown>[];

@@ -36,7 +36,7 @@ function createOutcome(overrides: Partial<SampleOutcome>): SampleOutcome {
     pollGapMs: null,
     valueAgeMs: null,
     minuteLatenessMs: null,
-    newMinuteFirstValueDelayMs: null,
+    newMinuteValueAgeMs: null,
     ...overrides,
   };
 }
@@ -52,6 +52,7 @@ describe("createMinuteSummary", () => {
         countByAddress: {},
         maxUsedWeightByAddress: {},
         duration: { medianMs: null, p95Ms: null },
+        durationMaxMs: null,
       },
       sample: {
         newValueCount: 0,
@@ -63,9 +64,15 @@ describe("createMinuteSummary", () => {
         pollGapP99Ms: null,
         valueAge: { medianMs: null, p95Ms: null },
         minuteLateness: { medianMs: null, p95Ms: null },
-        newMinuteFirstValueDelay: { medianMs: null, p95Ms: null },
+        newMinuteValueAge: { medianMs: null, p95Ms: null },
+        newMinuteValueCoinCount: 0,
       },
-      sweep: { completedCount: 0, skippedByPauseCount: 0, skippedByUnfinishedCount: 0 },
+      sweep: {
+        completedCount: 0,
+        skippedByPauseCount: 0,
+        carriedOverCount: 0,
+        sweepDuration: { maxMs: null, p95Ms: null },
+      },
       write: {
         count: 0,
         failureCount: 0,
@@ -278,38 +285,62 @@ describe("createMinuteSummary", () => {
     expect(first.request.countByAddress).toEqual({ "10.0.0.1": 1 });
   });
 
-  it("computes the median and the 95th percentile of the new minute first value delay and skips nulls", () => {
+  it("computes the median and the 95th percentile of the new minute value age, counts the coins and skips nulls", () => {
     const summary = createMinuteSummary();
 
     for (let i = 1; i <= 100; i += 1) {
-      summary.recordSampleOutcome(createOutcome({ newMinuteFirstValueDelayMs: i * 100 }));
+      summary.recordSampleOutcome(createOutcome({ newMinuteValueAgeMs: i * 100 }));
     }
 
     summary.recordSampleOutcome(createOutcome({}));
 
-    expect(summary.takeSnapshot(CONTEXT).sample.newMinuteFirstValueDelay).toEqual({ medianMs: 5000, p95Ms: 9500 });
-    expect(summary.takeSnapshot(CONTEXT).sample.newMinuteFirstValueDelay).toEqual({ medianMs: null, p95Ms: null });
+    const { sample } = summary.takeSnapshot(CONTEXT);
+
+    expect(sample.newMinuteValueAge).toEqual({ medianMs: 5000, p95Ms: 9500 });
+    expect(sample.newMinuteValueCoinCount).toBe(100);
+
+    const emptySample = summary.takeSnapshot(CONTEXT).sample;
+
+    expect(emptySample.newMinuteValueAge).toEqual({ medianMs: null, p95Ms: null });
+    expect(emptySample.newMinuteValueCoinCount).toBe(0);
   });
 
-  it("counts sweeps by result and resets the counters with every snapshot", () => {
+  it("reports the longest request of the minute and resets it with every snapshot", () => {
+    const summary = createMinuteSummary();
+
+    summary.recordRequest(createReport({ durationMs: 90 }));
+    summary.recordRequest(createReport({ durationMs: 10_000 }));
+    summary.recordRequest(createReport({ durationMs: 120 }));
+
+    expect(summary.takeSnapshot(CONTEXT).request.durationMaxMs).toBe(10_000);
+    expect(summary.takeSnapshot(CONTEXT).request.durationMaxMs).toBeNull();
+  });
+
+  it("counts sweeps by result, sums the carried over coins, summarizes the sweep duration and resets with every snapshot", () => {
     const summary = createMinuteSummary();
 
     summary.recordSweepResult(SweepResultEnum.Completed);
     summary.recordSweepResult(SweepResultEnum.Completed);
     summary.recordSweepResult(SweepResultEnum.Completed);
     summary.recordSweepResult(SweepResultEnum.SkippedByPause);
-    summary.recordSweepResult(SweepResultEnum.SkippedByUnfinished);
-    summary.recordSweepResult(SweepResultEnum.SkippedByUnfinished);
+    summary.recordSweepCarriedOver(40);
+    summary.recordSweepCarriedOver(12);
+
+    for (let i = 1; i <= 100; i += 1) {
+      summary.recordSweepDuration(i * 10);
+    }
 
     expect(summary.takeSnapshot(CONTEXT).sweep).toEqual({
       completedCount: 3,
       skippedByPauseCount: 1,
-      skippedByUnfinishedCount: 2,
+      carriedOverCount: 52,
+      sweepDuration: { maxMs: 1000, p95Ms: 950 },
     });
     expect(summary.takeSnapshot(CONTEXT).sweep).toEqual({
       completedCount: 0,
       skippedByPauseCount: 0,
-      skippedByUnfinishedCount: 0,
+      carriedOverCount: 0,
+      sweepDuration: { maxMs: null, p95Ms: null },
     });
   });
 });

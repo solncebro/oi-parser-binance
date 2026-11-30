@@ -8,6 +8,7 @@ import type {
   SweepResultEnum,
 } from "../shared/oiParser.types.js";
 import { getMinuteStart, MINUTE_MS } from "../shared/time.js";
+import { formatPollPlanText } from "../polling/pollPlan.js";
 import type { DataLagVerdict } from "./dataLagMonitor.types.js";
 import { formatDuration } from "./durationText.js";
 import { writeHeartbeat } from "./heartbeat.js";
@@ -49,7 +50,7 @@ function toSafeErrorText(error: unknown): string {
 }
 
 function buildStartedText(appVersion: string, announcement: StartAnnouncement): string {
-  const baseText = `Started: version ${appVersion}, addresses ${announcement.usableAddressList.join(", ")}, symbols ${String(announcement.symbolCount)}`;
+  const baseText = `Started: version ${appVersion}, addresses ${announcement.usableAddressList.join(", ")}, symbols ${String(announcement.symbolCount)}, ${formatPollPlanText(announcement.pollPlan)}`;
 
   if (announcement.missingAddressList.length === 0) {
     return baseText;
@@ -309,6 +310,14 @@ function createHealthMonitor(args: CreateHealthMonitorArgs): HealthMonitor {
     summary.recordSweepResult(result);
   }
 
+  function handleSweepCarriedOver(count: number): void {
+    summary.recordSweepCarriedOver(count);
+  }
+
+  function handleSweepDuration(durationMs: number): void {
+    summary.recordSweepDuration(durationMs);
+  }
+
   function handleSweepScheduleUnavailable(detail: string): void {
     logger.warn({ detail }, "sweep schedule unavailable, round polling is used");
     raiseProblem(
@@ -475,6 +484,8 @@ function createHealthMonitor(args: CreateHealthMonitorArgs): HealthMonitor {
     handleWriteSucceeded,
     handleWriteFailed,
     handleSweepResult,
+    handleSweepCarriedOver,
+    handleSweepDuration,
     handleSweepScheduleUnavailable,
     handleSweepScheduleRestored,
     handleAddressStateChanged,

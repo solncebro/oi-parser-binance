@@ -8,6 +8,7 @@ import type {
   SampleOutcome,
   SweepResultEnum,
 } from "../shared/oiParser.types.js";
+import type { PollPlan } from "../polling/pollPlan.types.js";
 import type { DataLagVerdict } from "./dataLagMonitor.types.js";
 import type { MinuteSummary, MinuteSummarySnapshot, SummaryContext } from "./minuteSummary.types.js";
 
@@ -27,6 +28,7 @@ interface StartAnnouncement {
   usableAddressList: string[];
   missingAddressList: string[];
   symbolCount: number;
+  pollPlan: PollPlan;
 }
 
 interface ActiveProblem {
@@ -64,6 +66,8 @@ interface HealthMonitor {
   handleWriteSucceeded(result: KlineWriteResult): void;
   handleWriteFailed(error: unknown): void;
   handleSweepResult(result: SweepResultEnum): void;
+  handleSweepCarriedOver(count: number): void;
+  handleSweepDuration(durationMs: number): void;
   handleSweepScheduleUnavailable(detail: string): void;
   handleSweepScheduleRestored(): void;
   handleAddressStateChanged(change: AddressStateChange): void;

@@ -13,6 +13,7 @@ import { createHealthMonitor } from "./healthMonitor.js";
 import { createRecoveryHarness } from "./healthMonitor.recovery.testHelper.js";
 import type { RealMonitor, RecoveryHarness } from "./healthMonitor.recovery.testHelper.types.js";
 import { createMemoryLogger } from "./memoryLogger.testHelper.js";
+import { ROUND_POLL_PLAN } from "./pollPlan.testHelper.js";
 
 const START_TIME = 1_795_850_000_000;
 const ADDRESS = "10.0.0.2";
@@ -69,6 +70,8 @@ describe("health monitor: problems and recoveries", () => {
         recordWrite: vi.fn(),
         recordWriteFailure: vi.fn(),
         recordSweepResult: vi.fn(),
+        recordSweepCarriedOver: vi.fn(),
+        recordSweepDuration: vi.fn(),
         takeSnapshot: vi.fn(),
       },
       alertSender: sender,
@@ -511,7 +514,12 @@ describe("health monitor: problems and recoveries", () => {
     it("never create problems: buffer overflow, fatal error and start", () => {
       harness.monitor.handleBufferOverflow(5);
       harness.monitor.handleFatalError(new Error("boom"));
-      harness.monitor.announceStarted({ usableAddressList: ["10.0.0.1"], missingAddressList: [], symbolCount: 3 });
+      harness.monitor.announceStarted({
+        usableAddressList: ["10.0.0.1"],
+        missingAddressList: [],
+        symbolCount: 3,
+        pollPlan: ROUND_POLL_PLAN,
+      });
 
       expect(harness.monitor.getActiveProblemList()).toEqual([]);
       expect(listTexts()).toHaveLength(3);

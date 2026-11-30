@@ -16,6 +16,8 @@ interface SweepSettings {
   endGuardMs: number;
   maxInFlightCount: number;
   onSweepResult(result: SweepResultEnum): void;
+  onSweepDuration(durationMs: number): void;
+  onSweepCarriedOver(count: number): void;
   onScheduleUnavailable(detail: string): void;
   onScheduleRestored(): void;
 }

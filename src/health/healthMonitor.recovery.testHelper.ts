@@ -18,6 +18,7 @@ function createSnapshot(pollGapP99Ms: number | null): MinuteSummarySnapshot {
       countByAddress: {},
       maxUsedWeightByAddress: {},
       duration: { medianMs: null, p95Ms: null },
+      durationMaxMs: null,
     },
     sample: {
       newValueCount: 0,
@@ -29,9 +30,15 @@ function createSnapshot(pollGapP99Ms: number | null): MinuteSummarySnapshot {
       pollGapP99Ms,
       valueAge: { medianMs: null, p95Ms: null },
       minuteLateness: { medianMs: null, p95Ms: null },
-      newMinuteFirstValueDelay: { medianMs: null, p95Ms: null },
+      newMinuteValueAge: { medianMs: null, p95Ms: null },
+      newMinuteValueCoinCount: 0,
     },
-    sweep: { completedCount: 0, skippedByPauseCount: 0, skippedByUnfinishedCount: 0 },
+    sweep: {
+      completedCount: 0,
+      skippedByPauseCount: 0,
+      carriedOverCount: 0,
+      sweepDuration: { maxMs: null, p95Ms: null },
+    },
     write: {
       count: 0,
       failureCount: 0,
@@ -54,6 +61,8 @@ function createRecoveryHarness(args: RecoveryHarnessArgs): RecoveryHarness {
     recordWrite: vi.fn(),
     recordWriteFailure: vi.fn(),
     recordSweepResult: vi.fn(),
+    recordSweepCarriedOver: vi.fn(),
+    recordSweepDuration: vi.fn(),
     takeSnapshot: () => createSnapshot(pollGapP99Ms),
   };
   const readDiskFreePercent = vi.fn<DiskFreePercentReader>(() => Promise.resolve(80));

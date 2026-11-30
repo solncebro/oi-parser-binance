@@ -5,6 +5,7 @@ import { loadConfig } from "./config/env.js";
 import type { AppConfig } from "./config/env.types.js";
 import { readInterfaceAddressList } from "./polling/addressVerifier.js";
 import { createLogger } from "./shared/logger.js";
+import { PollModeEnum } from "./shared/oiParser.types.js";
 
 const SHUTDOWN_HARD_EXIT_MS = 20_000;
 
@@ -86,7 +87,22 @@ function main(): void {
   });
 
   logger.info(
-    { appVersion: config.appVersion, sourceAddressCount: config.sourceAddressList.length },
+    {
+      appVersion: config.appVersion,
+      pollMode: config.pollMode,
+      addressCount: config.sourceAddressList.length,
+      weightBudgetPerAddress: config.weightBudgetPerAddress,
+      ...(config.pollMode === PollModeEnum.Sweep
+        ? {
+            denseWindow: {
+              startMs: config.denseWindowStartMs,
+              endMs: config.denseWindowEndMs,
+              sharePercent: config.denseSweepSharePercent,
+            },
+            endGuardMs: config.sweepEndGuardMs,
+          }
+        : {}),
+    },
     "Starting oi-parser-binance",
   );
 

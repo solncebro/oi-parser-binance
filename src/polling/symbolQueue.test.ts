@@ -309,4 +309,20 @@ describe("createSymbolQueue retry", () => {
 
     expect(queue.getTakeableSymbolList()).toEqual(["DDDUSDT", "AAAUSDT"]);
   });
+
+  it("tells whether a symbol is in the list and not excluded", () => {
+    const queue = createFilledQueue();
+
+    expect(queue.isTakeable("AAAUSDT")).toBe(true);
+    expect(queue.isTakeable("ZZZUSDT")).toBe(false);
+
+    queue.excludeUntilRefresh("AAAUSDT");
+
+    expect(queue.isTakeable("AAAUSDT")).toBe(false);
+
+    queue.replaceSymbolList(["AAAUSDT"]);
+
+    expect(queue.isTakeable("AAAUSDT")).toBe(true);
+    expect(queue.isTakeable("BBBUSDT")).toBe(false);
+  });
 });

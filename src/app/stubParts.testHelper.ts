@@ -51,6 +51,8 @@ function createStubHealthMonitor(): StubHealthMonitor {
     handleWriteSucceeded: () => undefined,
     handleWriteFailed: () => undefined,
     handleSweepResult: () => undefined,
+    handleSweepCarriedOver: () => undefined,
+    handleSweepDuration: () => undefined,
     handleSweepScheduleUnavailable: () => undefined,
     handleSweepScheduleRestored: () => undefined,
     handleAddressStateChanged: () => undefined,

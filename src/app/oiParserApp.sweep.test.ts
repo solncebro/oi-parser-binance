@@ -79,4 +79,28 @@ describe("oi parser app in sweep mode", () => {
       );
     }
   });
+
+  it("logs the sweep schedule once the symbol list is loaded and puts it into the start announcement", async () => {
+    await harness.app.start();
+
+    const scheduleRecord = harness.memoryLogger.recordList.find((record) => record.msg === "Sweep schedule");
+
+    expect(scheduleRecord).toMatchObject({
+      pollMode: "sweep",
+      addressCount: 2,
+      symbolCount: 2,
+      weightBudgetPerAddress: WEIGHT_BUDGET_PER_ADDRESS,
+      sweepsPerAddress: 3,
+      denseWindow: { startMs: 1600, endMs: 10_000, sharePercent: 50 },
+      endGuardMs: 2000,
+    });
+    expect((scheduleRecord?.sweepMomentList as string[] | undefined)?.slice(0, 3)).toEqual(["1.6A", "5.8B", "10.0A"]);
+
+    const startedText = harness.alertTextList.find((text) => text.includes("Started:")) ?? "";
+
+    expect(startedText).toContain("poll mode sweep, address count 2, sweeps per address 3");
+    expect(startedText).toContain(
+      "dense window 1.6-10.0 s with 50% of sweeps, end guard 2.0 s, sweep moments 1.6A 5.8B 10.0A",
+    );
+  });
 });

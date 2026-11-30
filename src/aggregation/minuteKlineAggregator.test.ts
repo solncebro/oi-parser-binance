@@ -129,7 +129,7 @@ describe("createMinuteKlineAggregator", () => {
       pollGapMs: 5000,
       valueAgeMs: null,
       minuteLatenessMs: null,
-      newMinuteFirstValueDelayMs: null,
+      newMinuteValueAgeMs: null,
     });
     expect(equalSameValue.isNewValue).toBe(false);
     expect(equalSameValue.isValueChangedWithSameTime).toBe(false);
@@ -417,7 +417,7 @@ describe("createMinuteKlineAggregator", () => {
     expect(outcome.changeList).toEqual([createKline(Date.UTC(2026, 10, 29, 0, 0, 0), 110, true)]);
   });
 
-  it("reports the delay of the first accepted value of a new minute from the start of that minute", () => {
+  it("reports the age of the first accepted value of a new minute as received time minus exchange time", () => {
     const aggregator = createAggregator();
 
     const firstEver = aggregator.applySample(
@@ -439,11 +439,11 @@ describe("createMinuteKlineAggregator", () => {
       createSample({ openInterest: 105, exchangeTime: utc(12, 21, 3), receivedAt: utc(12, 21, 9) }),
     );
 
-    expect(firstEver.newMinuteFirstValueDelayMs).toBeNull();
-    expect(sameMinute.newMinuteFirstValueDelayMs).toBeNull();
-    expect(newMinute.newMinuteFirstValueDelayMs).toBe(7000);
-    expect(secondInNewMinute.newMinuteFirstValueDelayMs).toBeNull();
-    expect(notNewer.newMinuteFirstValueDelayMs).toBeNull();
-    expect(afterGap.newMinuteFirstValueDelayMs).toBe(9000);
+    expect(firstEver.newMinuteValueAgeMs).toBeNull();
+    expect(sameMinute.newMinuteValueAgeMs).toBeNull();
+    expect(newMinute.newMinuteValueAgeMs).toBe(2000);
+    expect(secondInNewMinute.newMinuteValueAgeMs).toBeNull();
+    expect(notNewer.newMinuteValueAgeMs).toBeNull();
+    expect(afterGap.newMinuteValueAgeMs).toBe(6000);
   });
 });

@@ -15,7 +15,6 @@ enum PollModeEnum {
 enum SweepResultEnum {
   Completed = "completed",
   SkippedByPause = "skippedByPause",
-  SkippedByUnfinished = "skippedByUnfinished",
 }
 
 enum AlertDecisionEnum {
@@ -88,7 +87,7 @@ interface SampleOutcome {
   pollGapMs: number | null;
   valueAgeMs: number | null;
   minuteLatenessMs: number | null;
-  newMinuteFirstValueDelayMs: number | null;
+  newMinuteValueAgeMs: number | null;
 }
 
 interface MinuteKlineAggregator {

@@ -8,6 +8,7 @@ interface SymbolQueue {
   takeNext(): string | null;
   requestRetry(symbol: string): void;
   excludeUntilRefresh(symbol: string): void;
+  isTakeable(symbol: string): boolean;
   getSize(): number;
   getTakeableSymbolList(): string[];
 }

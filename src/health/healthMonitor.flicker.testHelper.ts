@@ -30,6 +30,8 @@ async function runFlicker(args: RunFlickerArgs): Promise<FlickerResult> {
       recordWrite: vi.fn(),
       recordWriteFailure: vi.fn(),
       recordSweepResult: vi.fn(),
+      recordSweepCarriedOver: vi.fn(),
+      recordSweepDuration: vi.fn(),
       takeSnapshot: vi.fn(),
     },
     alertSender: sender,

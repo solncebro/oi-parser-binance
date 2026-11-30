@@ -48,6 +48,8 @@ function createSweepFixture(args: CreateSweepFixtureArgs): SweepFixture {
   );
   const eventsList = clientList.map(() => createRecordedChannelEvents());
   const resultListByAddress: SweepResultEnum[][] = clientList.map(() => []);
+  const durationListByAddress: number[][] = clientList.map(() => []);
+  const carriedOverListByAddress: number[][] = clientList.map(() => []);
   const workerList = clientList.map((client, addressIndex) =>
     createAddressWorker({
       channel: createAddressChannel({
@@ -71,6 +73,12 @@ function createSweepFixture(args: CreateSweepFixtureArgs): SweepFixture {
         onSweepResult: (result) => {
           resultListByAddress[addressIndex]?.push(result);
         },
+        onSweepDuration: (durationMs) => {
+          durationListByAddress[addressIndex]?.push(durationMs);
+        },
+        onSweepCarriedOver: (count) => {
+          carriedOverListByAddress[addressIndex]?.push(count);
+        },
         onScheduleUnavailable: (detail) => {
           unavailableDetailList.push(detail);
         },
@@ -89,6 +97,8 @@ function createSweepFixture(args: CreateSweepFixtureArgs): SweepFixture {
     eventsList,
     queue,
     resultListByAddress,
+    durationListByAddress,
+    carriedOverListByAddress,
     unavailableDetailList,
     restoredCount,
     logLineList,
@@ -206,22 +216,157 @@ describe("createAddressWorker in sweep mode", () => {
     expect(fixture.resultListByAddress[0]).toEqual([SweepResultEnum.Completed, SweepResultEnum.SkippedByPause]);
   });
 
-  it("skips a sweep while the previous one has not finished and counts it", async () => {
-    const fixture = createSweepFixture({ addressCount: 1, symbolCount: 3, weightBudgetPerAddress: 6 });
+  it("does not skip a sweep while the previous one is unfinished and carries the unsent coins over without duplicates", async () => {
+    const fixture = createSweepFixture({
+      addressCount: 1,
+      symbolCount: 5,
+      weightBudgetPerAddress: 12,
+      maxInFlightCount: 3,
+    });
     const client = fixture.clientList[0];
+    const symbolList = createSymbolList(5);
 
     client?.hangAll();
     fixture.workerList[0]?.start();
     await vi.advanceTimersByTimeAsync(DENSE_WINDOW_END_MS + 1000);
 
-    expect(client?.requestedSymbolList).toHaveLength(3);
-    expect(fixture.resultListByAddress[0]).toEqual([SweepResultEnum.SkippedByUnfinished]);
+    expect(client?.requestedSymbolList).toEqual(symbolList.slice(0, 2));
+    expect(fixture.resultListByAddress[0]).toEqual([]);
+    expect(fixture.carriedOverListByAddress[0]).toEqual([3]);
 
     client?.releaseAll();
     await vi.advanceTimersByTimeAsync(0);
     await fixture.workerList[0]?.stop();
 
-    expect(fixture.resultListByAddress[0]).toEqual([SweepResultEnum.SkippedByUnfinished, SweepResultEnum.Completed]);
+    expect(client?.requestedSymbolList).toEqual(symbolList);
+    expect(fixture.resultListByAddress[0]).toEqual([SweepResultEnum.Completed, SweepResultEnum.Completed]);
+    expect(fixture.durationListByAddress[0]).toEqual([
+      DENSE_WINDOW_END_MS + 1000 - DENSE_WINDOW_START_MS,
+      DENSE_WINDOW_END_MS + 1000 - DENSE_WINDOW_END_MS,
+    ]);
+  });
+
+  it("sends the coins left over from the previous sweep before the coins added later", async () => {
+    const fixture = createSweepFixture({
+      addressCount: 1,
+      symbolCount: 5,
+      weightBudgetPerAddress: 12,
+      maxInFlightCount: 3,
+    });
+    const client = fixture.clientList[0];
+    const symbolList = createSymbolList(5);
+
+    client?.hangAll();
+    fixture.workerList[0]?.start();
+    await vi.advanceTimersByTimeAsync(DENSE_WINDOW_START_MS + 1);
+    fixture.queue.replaceSymbolList([...symbolList, "NEWUSDT"]);
+    await vi.advanceTimersByTimeAsync(DENSE_WINDOW_END_MS - DENSE_WINDOW_START_MS);
+
+    expect(fixture.carriedOverListByAddress[0]).toEqual([3]);
+
+    client?.releaseAll();
+    await vi.advanceTimersByTimeAsync(0);
+    await fixture.workerList[0]?.stop();
+
+    expect(client?.requestedSymbolList).toEqual([...symbolList, "NEWUSDT"]);
+  });
+
+  it("sends at most sweeps-per-address times symbols requests per calendar minute while responses are slow", async () => {
+    const symbolCount = 5;
+    const weightBudgetPerAddress = 12;
+    const fixture = createSweepFixture({
+      addressCount: 1,
+      symbolCount,
+      weightBudgetPerAddress,
+      maxInFlightCount: 3,
+    });
+    const client = fixture.clientList[0];
+    const sweepsPerAddress = Math.floor(weightBudgetPerAddress / symbolCount);
+
+    client?.setResponseDelayMs(3000);
+    fixture.workerList[0]?.start();
+    await vi.advanceTimersByTimeAsync(3 * 60_000 - 1);
+    await fixture.workerList[0]?.stop();
+
+    const requestCountByMinute = [0, 1, 2].map(
+      (minuteIndex) =>
+        (client?.requestTimeList ?? []).filter(
+          (time) => time >= START_TIME + minuteIndex * 60_000 && time < START_TIME + (minuteIndex + 1) * 60_000,
+        ).length,
+    );
+
+    expect(fixture.carriedOverListByAddress[0]?.length).toBeGreaterThan(0);
+    expect(fixture.resultListByAddress[0]?.every((result) => result === SweepResultEnum.Completed)).toBe(true);
+    expect(fixture.resultListByAddress[0]).toHaveLength(3 * sweepsPerAddress);
+
+    for (const requestCount of requestCountByMinute) {
+      expect(requestCount).toBeLessThanOrEqual(sweepsPerAddress * symbolCount);
+    }
+  });
+
+  it("removes a coin that left the list from the queue", async () => {
+    const fixture = createSweepFixture({
+      addressCount: 1,
+      symbolCount: 5,
+      weightBudgetPerAddress: 12,
+      maxInFlightCount: 3,
+    });
+    const client = fixture.clientList[0];
+    const symbolList = createSymbolList(5);
+
+    client?.hangAll();
+    fixture.workerList[0]?.start();
+    await vi.advanceTimersByTimeAsync(DENSE_WINDOW_START_MS + 1);
+    fixture.queue.replaceSymbolList([symbolList[0] ?? "", symbolList[1] ?? "", symbolList[4] ?? ""]);
+    client?.releaseAll();
+    await vi.advanceTimersByTimeAsync(0);
+    await fixture.workerList[0]?.stop();
+
+    expect(client?.requestedSymbolList).toEqual([symbolList[0], symbolList[1], symbolList[4]]);
+  });
+
+  it("clears the queue of an address that goes on pause", async () => {
+    const fixture = createSweepFixture({
+      addressCount: 1,
+      symbolCount: 5,
+      weightBudgetPerAddress: 12,
+      maxInFlightCount: 3,
+    });
+    const client = fixture.clientList[0];
+    const symbolList = createSymbolList(5);
+
+    client?.hangAll();
+    fixture.workerList[0]?.start();
+    await vi.advanceTimersByTimeAsync(DENSE_WINDOW_START_MS + 1);
+    client?.releaseAll(
+      createExchangeResponse({ outcome: ExchangeOutcomeEnum.RateLimited, httpStatus: 429, retryAfterMs: 20_000 }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(client?.requestedSymbolList).toEqual(symbolList.slice(0, 2));
+    expect(fixture.resultListByAddress[0]).toEqual([SweepResultEnum.SkippedByPause]);
+
+    await vi.advanceTimersByTimeAsync(DENSE_WINDOW_END_MS);
+
+    expect(fixture.resultListByAddress[0]).toEqual([SweepResultEnum.SkippedByPause, SweepResultEnum.SkippedByPause]);
+
+    await vi.advanceTimersByTimeAsync(60_000 - DENSE_WINDOW_END_MS + DENSE_WINDOW_START_MS + 1);
+    await fixture.workerList[0]?.stop();
+
+    expect(client?.requestedSymbolList.slice(2, 4)).toEqual([symbolList[0], symbolList[1]]);
+  });
+
+  it("reports the sweep duration from the start of the sweep to the answer of its last request", async () => {
+    const fixture = createSweepFixture({ addressCount: 1, symbolCount: 4, weightBudgetPerAddress: 8 });
+    const client = fixture.clientList[0];
+
+    client?.setResponseDelayMs(500);
+    fixture.workerList[0]?.start();
+    await vi.advanceTimersByTimeAsync(DENSE_WINDOW_START_MS + 1000);
+    await fixture.workerList[0]?.stop();
+
+    expect(fixture.durationListByAddress[0]).toEqual([500]);
+    expect(fixture.carriedOverListByAddress[0]).toEqual([]);
   });
 
   it("excludes a symbol rejected with the invalid symbol code and does not ask it again", async () => {

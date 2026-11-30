@@ -26,6 +26,7 @@ import { createAddressChannel } from "../polling/addressChannel.js";
 import { createAddressLimiter } from "../polling/addressLimiter.js";
 import type { AddressLimiter } from "../polling/addressLimiter.types.js";
 import { findAddressPresence } from "../polling/addressVerifier.js";
+import { describePollPlan } from "../polling/pollPlan.js";
 import { createAddressWorker } from "../polling/addressWorker.js";
 import { createSymbolQueue } from "../polling/symbolQueue.js";
 import { AddressPauseReasonEnum, ExchangeOutcomeEnum, PollModeEnum } from "../shared/oiParser.types.js";
@@ -321,6 +322,12 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
                 onSweepResult: (result) => {
                   activeHealthMonitor.handleSweepResult(result);
                 },
+                onSweepDuration: (durationMs) => {
+                  activeHealthMonitor.handleSweepDuration(durationMs);
+                },
+                onSweepCarriedOver: (count) => {
+                  activeHealthMonitor.handleSweepCarriedOver(count);
+                },
                 onScheduleUnavailable: (detail) => {
                   activeHealthMonitor.handleSweepScheduleUnavailable(detail);
                 },
@@ -548,11 +555,27 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
       worker.start();
     }
 
+    const pollPlan = describePollPlan({
+      pollMode: config.pollMode,
+      addressCount: assembled.addressRuntimeList.length,
+      symbolCount: assembled.queue.getSize(),
+      weightBudgetPerAddress: config.weightBudgetPerAddress,
+      denseWindowStartMs: config.denseWindowStartMs,
+      denseWindowEndMs: config.denseWindowEndMs,
+      denseSweepSharePercent: config.denseSweepSharePercent,
+      sweepEndGuardMs: config.sweepEndGuardMs,
+    });
+
+    if (config.pollMode === PollModeEnum.Sweep) {
+      logger.info({ ...pollPlan }, "Sweep schedule");
+    }
+
     assembled.housekeeping.start();
     activeHealthMonitor.announceStarted({
       usableAddressList: presence.presentAddressList,
       missingAddressList: presence.missingAddressList,
       symbolCount: assembled.queue.getSize(),
+      pollPlan,
     });
     startCommandBot(assembled, activeHealthMonitor);
     startDataLagMonitor(assembled, activeHealthMonitor);

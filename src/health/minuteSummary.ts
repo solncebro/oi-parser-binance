@@ -37,11 +37,12 @@ function createMinuteSummary(): MinuteSummary {
   let pollGapList: number[] = [];
   let valueAgeList: number[] = [];
   let minuteLatenessList: number[] = [];
-  let newMinuteFirstValueDelayList: number[] = [];
+  let newMinuteValueAgeList: number[] = [];
 
   let completedSweepCount = 0;
   let skippedByPauseSweepCount = 0;
-  let skippedByUnfinishedSweepCount = 0;
+  let carriedOverSweepCount = 0;
+  let sweepDurationList: number[] = [];
 
   let writeCount = 0;
   let writeFailureCount = 0;
@@ -89,8 +90,8 @@ function createMinuteSummary(): MinuteSummary {
       minuteLatenessList.push(outcome.minuteLatenessMs);
     }
 
-    if (outcome.newMinuteFirstValueDelayMs !== null) {
-      newMinuteFirstValueDelayList.push(outcome.newMinuteFirstValueDelayMs);
+    if (outcome.newMinuteValueAgeMs !== null) {
+      newMinuteValueAgeList.push(outcome.newMinuteValueAgeMs);
     }
   }
 
@@ -102,11 +103,15 @@ function createMinuteSummary(): MinuteSummary {
         return;
       case SweepResultEnum.SkippedByPause:
         skippedByPauseSweepCount += 1;
-
-        return;
-      case SweepResultEnum.SkippedByUnfinished:
-        skippedByUnfinishedSweepCount += 1;
     }
+  }
+
+  function recordSweepCarriedOver(count: number): void {
+    carriedOverSweepCount += count;
+  }
+
+  function recordSweepDuration(durationMs: number): void {
+    sweepDurationList.push(durationMs);
   }
 
   function recordWrite(result: KlineWriteResult): void {
@@ -134,10 +139,11 @@ function createMinuteSummary(): MinuteSummary {
     pollGapList = [];
     valueAgeList = [];
     minuteLatenessList = [];
-    newMinuteFirstValueDelayList = [];
+    newMinuteValueAgeList = [];
     completedSweepCount = 0;
     skippedByPauseSweepCount = 0;
-    skippedByUnfinishedSweepCount = 0;
+    carriedOverSweepCount = 0;
+    sweepDurationList = [];
     writeCount = 0;
     writeFailureCount = 0;
     upsertRowCount = 0;
@@ -153,6 +159,7 @@ function createMinuteSummary(): MinuteSummary {
         countByAddress,
         maxUsedWeightByAddress,
         duration: summarizeDuration(requestDurationList),
+        durationMaxMs: findMax(requestDurationList),
       },
       sample: {
         newValueCount,
@@ -164,12 +171,14 @@ function createMinuteSummary(): MinuteSummary {
         pollGapP99Ms: computePercentile(pollGapList, P99_PERCENT),
         valueAge: summarizeDuration(valueAgeList),
         minuteLateness: summarizeDuration(minuteLatenessList),
-        newMinuteFirstValueDelay: summarizeDuration(newMinuteFirstValueDelayList),
+        newMinuteValueAge: summarizeDuration(newMinuteValueAgeList),
+        newMinuteValueCoinCount: newMinuteValueAgeList.length,
       },
       sweep: {
         completedCount: completedSweepCount,
         skippedByPauseCount: skippedByPauseSweepCount,
-        skippedByUnfinishedCount: skippedByUnfinishedSweepCount,
+        carriedOverCount: carriedOverSweepCount,
+        sweepDuration: { maxMs: findMax(sweepDurationList), p95Ms: computePercentile(sweepDurationList, P95_PERCENT) },
       },
       write: {
         count: writeCount,
@@ -187,7 +196,16 @@ function createMinuteSummary(): MinuteSummary {
     return snapshot;
   }
 
-  return { recordRequest, recordSampleOutcome, recordWrite, recordWriteFailure, recordSweepResult, takeSnapshot };
+  return {
+    recordRequest,
+    recordSampleOutcome,
+    recordWrite,
+    recordWriteFailure,
+    recordSweepResult,
+    recordSweepCarriedOver,
+    recordSweepDuration,
+    takeSnapshot,
+  };
 }
 
 export { createMinuteSummary };

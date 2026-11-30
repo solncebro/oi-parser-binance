@@ -27,6 +27,7 @@ interface FakeBinanceClient extends BinancePublicClient {
   enqueueResponse(response: ExchangeResponse<OpenInterestReading>): void;
   enqueueReply(reply: FakeOpenInterestReply): void;
   enqueueThrow(error: Error): void;
+  setResponseDelayMs(delayMs: number): void;
   hangAll(): void;
   releaseAll(response?: ExchangeResponse<OpenInterestReading>): void;
   getPendingCount(): number;

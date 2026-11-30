@@ -23,6 +23,7 @@ import type { CreateMonitorOverrides } from "./healthMonitor.testHelper.types.js
 import type { DiskFreePercentReader, HealthMonitor, SummaryContextProvider } from "./healthMonitor.types.js";
 import { createMemoryLogger } from "./memoryLogger.testHelper.js";
 import type { MinuteSummary, MinuteSummarySnapshot, SummaryContext } from "./minuteSummary.types.js";
+import { ROUND_POLL_PLAN, SWEEP_POLL_PLAN } from "./pollPlan.testHelper.js";
 
 const START_TIME = 1_795_850_000_000;
 const CONTEXT: SummaryContext = { symbolCount: 3, pendingRowCount: 1, activeAddressCount: 2, pausedAddressList: [] };
@@ -33,6 +34,7 @@ const SNAPSHOT: MinuteSummarySnapshot = {
     countByAddress: { "10.0.0.1": 1 },
     maxUsedWeightByAddress: {},
     duration: { medianMs: 1, p95Ms: 1 },
+    durationMaxMs: 1,
   },
   sample: {
     newValueCount: 0,
@@ -44,9 +46,15 @@ const SNAPSHOT: MinuteSummarySnapshot = {
     pollGapP99Ms: null,
     valueAge: { medianMs: null, p95Ms: null },
     minuteLateness: { medianMs: null, p95Ms: null },
-    newMinuteFirstValueDelay: { medianMs: null, p95Ms: null },
+    newMinuteValueAge: { medianMs: null, p95Ms: null },
+    newMinuteValueCoinCount: 0,
   },
-  sweep: { completedCount: 0, skippedByPauseCount: 0, skippedByUnfinishedCount: 0 },
+  sweep: {
+    completedCount: 0,
+    skippedByPauseCount: 0,
+    carriedOverCount: 0,
+    sweepDuration: { maxMs: null, p95Ms: null },
+  },
   write: {
     count: 0,
     failureCount: 0,
@@ -70,12 +78,16 @@ function createFakeSummary() {
   const recordWrite = vi.fn();
   const recordWriteFailure = vi.fn();
   const recordSweepResult = vi.fn();
+  const recordSweepCarriedOver = vi.fn();
+  const recordSweepDuration = vi.fn();
   const summary: MinuteSummary = {
     recordRequest,
     recordSampleOutcome,
     recordWrite,
     recordWriteFailure,
     recordSweepResult,
+    recordSweepCarriedOver,
+    recordSweepDuration,
     takeSnapshot,
   };
 
@@ -87,6 +99,8 @@ function createFakeSummary() {
     recordWrite,
     recordWriteFailure,
     recordSweepResult,
+    recordSweepCarriedOver,
+    recordSweepDuration,
   };
 }
 
@@ -176,6 +190,8 @@ describe("createHealthMonitor", () => {
       recordWrite: fakeSummary.recordWrite,
       recordWriteFailure: fakeSummary.recordWriteFailure,
       recordSweepResult: fakeSummary.recordSweepResult,
+      recordSweepCarriedOver: fakeSummary.recordSweepCarriedOver,
+      recordSweepDuration: fakeSummary.recordSweepDuration,
     };
   }
 
@@ -378,7 +394,7 @@ describe("createHealthMonitor", () => {
         pollGapMs: null,
         valueAgeMs: null,
         minuteLatenessMs: null,
-        newMinuteFirstValueDelayMs: null,
+        newMinuteValueAgeMs: null,
       };
       const writeResult = { upsertRowCount: 1, updateOnlyRowCount: 0, durationMs: 5 };
 
@@ -400,11 +416,12 @@ describe("createHealthMonitor", () => {
         usableAddressList: ["10.0.0.1", "10.0.0.2"],
         missingAddressList: [],
         symbolCount: 500,
+        pollPlan: ROUND_POLL_PLAN,
       });
 
       expect(sendAlert).toHaveBeenCalledWith({
         key: "started",
-        text: "Started: version 1.2.3, addresses 10.0.0.1, 10.0.0.2, symbols 500",
+        text: "Started: version 1.2.3, addresses 10.0.0.1, 10.0.0.2, symbols 500, poll mode round, budget 2100 requests per address per minute",
         minRepeatIntervalMs: 0,
       });
       expect(recordList.some((record) => record.level === INFO_LEVEL && record.msg === "started")).toBe(true);
@@ -417,12 +434,39 @@ describe("createHealthMonitor", () => {
         usableAddressList: ["10.0.0.1"],
         missingAddressList: ["10.0.0.9", "10.0.0.8"],
         symbolCount: 7,
+        pollPlan: ROUND_POLL_PLAN,
       });
 
       expect(sendAlert).toHaveBeenCalledWith({
         key: "started",
-        text: "Started: version 1.2.3, addresses 10.0.0.1, symbols 7, missing addresses 10.0.0.9, 10.0.0.8",
+        text: "Started: version 1.2.3, addresses 10.0.0.1, symbols 7, poll mode round, budget 2100 requests per address per minute, missing addresses 10.0.0.9, 10.0.0.8",
         minRepeatIntervalMs: 0,
+      });
+    });
+
+    it("shows the sweep schedule in the start announcement and in the start log record", () => {
+      const { monitor: current, sendAlert, recordList } = createMonitor({});
+
+      current.announceStarted({
+        usableAddressList: ["10.0.0.1", "10.0.0.2"],
+        missingAddressList: [],
+        symbolCount: 500,
+        pollPlan: SWEEP_POLL_PLAN,
+      });
+
+      expect(sendAlert).toHaveBeenCalledWith({
+        key: "started",
+        text: "Started: version 1.2.3, addresses 10.0.0.1, 10.0.0.2, symbols 500, poll mode sweep, address count 2, sweeps per address 2, dense window 1.6-10.0 s with 50% of sweeps, end guard 2.0 s, sweep moments 1.6A 10.0B 34.0A 58.0B",
+        minRepeatIntervalMs: 0,
+      });
+      expect(recordList.find((record) => record.msg === "started")).toMatchObject({
+        pollPlan: {
+          pollMode: "sweep",
+          sweepsPerAddress: 2,
+          denseWindow: { startMs: 1600, endMs: 10_000, sharePercent: 50 },
+          endGuardMs: 2000,
+          sweepMomentList: ["1.6A", "10.0B", "34.0A", "58.0B"],
+        },
       });
     });
 
@@ -855,6 +899,16 @@ describe("createHealthMonitor", () => {
       current.handleSweepResult(SweepResultEnum.SkippedByPause);
 
       expect(recordSweepResult).toHaveBeenCalledWith(SweepResultEnum.SkippedByPause);
+    });
+
+    it("passes the carried over count and the sweep duration to the summary", () => {
+      const { monitor: current, recordSweepCarriedOver, recordSweepDuration } = createMonitor({});
+
+      current.handleSweepCarriedOver(7);
+      current.handleSweepDuration(2500);
+
+      expect(recordSweepCarriedOver).toHaveBeenCalledWith(7);
+      expect(recordSweepDuration).toHaveBeenCalledWith(2500);
     });
 
     it("raises one problem when the schedule is unavailable and clears it when it is back", () => {

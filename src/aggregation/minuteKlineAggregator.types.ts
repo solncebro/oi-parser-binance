@@ -17,7 +17,7 @@ interface AcceptedOutcomeArgs {
   changeList: MinuteKlineChange[];
   filledMinuteCount: number;
   pollGapMs: number | null;
-  newMinuteStart: number | null;
+  isNewMinute: boolean;
 }
 
 interface KlineTransition {
