@@ -160,7 +160,11 @@ describe("createHealthMonitor", () => {
   function createMonitor(overrides: CreateMonitorOverrides) {
     const memoryLogger = createMemoryLogger();
     const fakeSummary = createFakeSummary();
-    const sendAlert = vi.fn<AlertSender["sendAlert"]>(() => AlertDecisionEnum.Sent);
+    const sendAlert = vi.fn<AlertSender["sendAlert"]>((_alert, onDelivered) => {
+      onDelivered?.();
+
+      return AlertDecisionEnum.Sent;
+    });
     const resetKey = vi.fn<AlertSender["resetKey"]>();
     const readDiskFreePercent = vi.fn(overrides.readDiskFreePercent ?? (() => Promise.resolve(80)));
     const getSummaryContext = vi.fn(overrides.getSummaryContext ?? (() => CONTEXT));
@@ -338,11 +342,14 @@ describe("createHealthMonitor", () => {
 
       await vi.advanceTimersByTimeAsync(5000);
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "exchange-silent",
-        text: "No successful exchange responses for 35 s",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "exchange-silent",
+          text: "No successful exchange responses for 35 s",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("resets the countdown on an Ok response", async () => {
@@ -357,11 +364,14 @@ describe("createHealthMonitor", () => {
 
       await vi.advanceTimersByTimeAsync(5000);
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "exchange-silent",
-        text: "No successful exchange responses for 35 s",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "exchange-silent",
+          text: "No successful exchange responses for 35 s",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("is not reset by responses with other outcomes", async () => {
@@ -374,11 +384,14 @@ describe("createHealthMonitor", () => {
       current.handleRequestFinished(createRequestReport(ExchangeOutcomeEnum.Forbidden));
       await vi.advanceTimersByTimeAsync(10_000);
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "exchange-silent",
-        text: "No successful exchange responses for 35 s",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "exchange-silent",
+          text: "No successful exchange responses for 35 s",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
   });
 
@@ -475,11 +488,14 @@ describe("createHealthMonitor", () => {
 
       current.handleAddressStateChanged(createAddressChange({ pausedUntil: 1_795_850_400_000 }));
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "address:10.0.0.2:rateLimited",
-        text: "Address 10.0.0.2 paused: rateLimited until 2026-11-28T07:20:00.000Z",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "address:10.0.0.2:rateLimited",
+          text: "Address 10.0.0.2 paused: rateLimited until 2026-11-28T07:20:00.000Z",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
       expect(recordList.some((record) => record.level === WARN_LEVEL && record.msg === "address paused")).toBe(true);
     });
 
@@ -490,11 +506,14 @@ describe("createHealthMonitor", () => {
         createAddressChange({ reason: AddressPauseReasonEnum.FailureBackoff, detail: "3 failures in a row" }),
       );
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "address:10.0.0.2:failureBackoff",
-        text: "Address 10.0.0.2 paused: failureBackoff. 3 failures in a row",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "address:10.0.0.2:failureBackoff",
+          text: "Address 10.0.0.2 paused: failureBackoff. 3 failures in a row",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("alerts about a paused address with both the end and a detail", () => {
@@ -508,11 +527,14 @@ describe("createHealthMonitor", () => {
         }),
       );
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "address:10.0.0.2:forbidden",
-        text: "Address 10.0.0.2 paused: forbidden until 2026-11-28T07:20:00.000Z. HTTP 403",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "address:10.0.0.2:forbidden",
+          text: "Address 10.0.0.2 paused: forbidden until 2026-11-28T07:20:00.000Z. HTTP 403",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("alerts that a banned address is disabled until restart", () => {
@@ -523,16 +545,24 @@ describe("createHealthMonitor", () => {
         createAddressChange({ reason: AddressPauseReasonEnum.Banned, detail: "HTTP 418" }),
       );
 
-      expect(sendAlert).toHaveBeenNthCalledWith(1, {
-        key: "address:10.0.0.2:banned:disabled",
-        text: "Address 10.0.0.2 is banned by the exchange and disabled until restart",
-        minRepeatIntervalMs: 60_000,
-      });
-      expect(sendAlert).toHaveBeenNthCalledWith(2, {
-        key: "address:10.0.0.2:banned:disabled",
-        text: "Address 10.0.0.2 is banned by the exchange and disabled until restart. HTTP 418",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenNthCalledWith(
+        1,
+        {
+          key: "address:10.0.0.2:banned:disabled",
+          text: "Address 10.0.0.2 is banned by the exchange and disabled until restart",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
+      expect(sendAlert).toHaveBeenNthCalledWith(
+        2,
+        {
+          key: "address:10.0.0.2:banned:disabled",
+          text: "Address 10.0.0.2 is banned by the exchange and disabled until restart. HTTP 418",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("alerts about a ban with an end as a plain pause", () => {
@@ -542,11 +572,14 @@ describe("createHealthMonitor", () => {
         createAddressChange({ reason: AddressPauseReasonEnum.Banned, pausedUntil: 1_795_850_400_000 }),
       );
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "address:10.0.0.2:banned",
-        text: "Address 10.0.0.2 paused: banned until 2026-11-28T07:20:00.000Z",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "address:10.0.0.2:banned",
+          text: "Address 10.0.0.2 paused: banned until 2026-11-28T07:20:00.000Z",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("alerts about an address missing on the interfaces", () => {
@@ -554,11 +587,14 @@ describe("createHealthMonitor", () => {
 
       current.handleAddressStateChanged(createAddressChange({ reason: AddressPauseReasonEnum.MissingOnInterface }));
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "address:10.0.0.2:missingOnInterface",
-        text: "Address 10.0.0.2 is not present on the network interfaces and is skipped",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "address:10.0.0.2:missingOnInterface",
+          text: "Address 10.0.0.2 is not present on the network interfaces and is skipped",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     describe("alert keys of address changes through the real alert sender", () => {
@@ -678,11 +714,14 @@ describe("createHealthMonitor", () => {
       current.handleWriteFailed(new Error("connection refused"));
 
       expect(recordWriteFailure).toHaveBeenCalledTimes(1);
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "database-write-failed",
-        text: "Database write failed: connection refused",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "database-write-failed",
+          text: "Database write failed: connection refused",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
       expect(recordList.some((record) => record.level === ERROR_LEVEL && record.msg === "database write failed")).toBe(
         true,
       );
@@ -705,11 +744,14 @@ describe("createHealthMonitor", () => {
 
       current.handleWriteFailed(new Error("connect failed for Postgres://user:secret@127.0.0.1:5432/db"));
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "database-write-failed",
-        text: "Database write failed: connect failed for postgres://***",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "database-write-failed",
+          text: "Database write failed: connect failed for postgres://***",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("masks a connection string that crosses the cut-off border before cutting", () => {
@@ -721,11 +763,14 @@ describe("createHealthMonitor", () => {
 
       expect(alertText).not.toContain("secret");
       expect(alertText).not.toContain("127.0.0.1");
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "database-write-failed",
-        text: `Database write failed: ${"x".repeat(190)} postgres:`,
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "database-write-failed",
+          text: `Database write failed: ${"x".repeat(190)} postgres:`,
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("cuts the error text to 200 characters", () => {
@@ -733,11 +778,14 @@ describe("createHealthMonitor", () => {
 
       current.handleWriteFailed(new Error("x".repeat(500)));
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "database-write-failed",
-        text: `Database write failed: ${"x".repeat(200)}`,
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "database-write-failed",
+          text: `Database write failed: ${"x".repeat(200)}`,
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("uses String() for an error that is not an Error", () => {
@@ -745,11 +793,14 @@ describe("createHealthMonitor", () => {
 
       current.handleWriteFailed("plain text");
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "database-write-failed",
-        text: "Database write failed: plain text",
-        minRepeatIntervalMs: 60_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "database-write-failed",
+          text: "Database write failed: plain text",
+          minRepeatIntervalMs: 60_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("alerts about a buffer overflow", () => {
@@ -772,11 +823,14 @@ describe("createHealthMonitor", () => {
       current.start();
       await vi.advanceTimersByTimeAsync(0);
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "disk-space",
-        text: "Disk free space is 19.9% (limit 20%)",
-        minRepeatIntervalMs: 3_600_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "disk-space",
+          text: "Disk free space is 19.9% (limit 20%)",
+          minRepeatIntervalMs: 3_600_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("rounds the percent in the text down to one decimal", async () => {
@@ -785,11 +839,14 @@ describe("createHealthMonitor", () => {
       current.start();
       await vi.advanceTimersByTimeAsync(0);
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "disk-space",
-        text: "Disk free space is 19.9% (limit 20%)",
-        minRepeatIntervalMs: 3_600_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "disk-space",
+          text: "Disk free space is 19.9% (limit 20%)",
+          minRepeatIntervalMs: 3_600_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("does not alert when stop was called before a pending read finished", async () => {
@@ -857,11 +914,14 @@ describe("createHealthMonitor", () => {
 
       await vi.advanceTimersByTimeAsync(300_000);
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "disk-space",
-        text: "Disk free space is 10.0% (limit 20%)",
-        minRepeatIntervalMs: 3_600_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "disk-space",
+          text: "Disk free space is 10.0% (limit 20%)",
+          minRepeatIntervalMs: 3_600_000,
+        },
+        expect.any(Function),
+      );
     });
   });
 
@@ -887,8 +947,8 @@ describe("createHealthMonitor", () => {
         minRepeatIntervalMs: 3_600_000,
       };
 
-      expect(sendAlert).toHaveBeenNthCalledWith(1, expected);
-      expect(sendAlert).toHaveBeenNthCalledWith(2, expected);
+      expect(sendAlert).toHaveBeenNthCalledWith(1, expected, expect.any(Function));
+      expect(sendAlert).toHaveBeenNthCalledWith(2, expected, expect.any(Function));
     });
   });
 
@@ -917,11 +977,14 @@ describe("createHealthMonitor", () => {
       current.handleSweepScheduleUnavailable("600 symbols do not fit into the budget");
 
       expect(sendAlert).toHaveBeenCalledTimes(1);
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "sweep-schedule-unavailable",
-        text: "Sweep polling is unavailable, falling back to round polling: 600 symbols do not fit into the budget",
-        minRepeatIntervalMs: 3_600_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "sweep-schedule-unavailable",
+          text: "Sweep polling is unavailable, falling back to round polling: 600 symbols do not fit into the budget",
+          minRepeatIntervalMs: 3_600_000,
+        },
+        expect.any(Function),
+      );
       expect(current.getActiveProblemList().map((problem) => problem.key)).toEqual(["sweep-schedule-unavailable"]);
 
       current.handleSweepScheduleRestored();
@@ -966,11 +1029,14 @@ describe("createHealthMonitor", () => {
       current.start();
       await vi.advanceTimersByTimeAsync(40_000);
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "observation-gap",
-        text: "Polling gap (99th percentile 31 s) exceeds the observation limit 30 s: kline rows are not created for affected symbols",
-        minRepeatIntervalMs: 600_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "observation-gap",
+          text: "Polling gap (99th percentile 31 s) exceeds the observation limit 30 s: kline rows are not created for affected symbols",
+          minRepeatIntervalMs: 600_000,
+        },
+        expect.any(Function),
+      );
     });
 
     it("does not alert when the 99th percentile equals the limit", async () => {
@@ -1007,6 +1073,7 @@ describe("createHealthMonitor", () => {
           text: "Polling gap (99th percentile 121 s) exceeds the observation limit 120 s: kline rows are not created for affected symbols",
           minRepeatIntervalMs: 600_000,
         },
+        expect.any(Function),
       ]);
     });
 
@@ -1039,11 +1106,14 @@ describe("createHealthMonitor", () => {
 
       current.handleDatabaseNotReady(new Error("connection refused"));
 
-      expect(sendAlert).toHaveBeenCalledWith({
-        key: "database-not-ready",
-        text: "Database is not ready at start: connection refused. Waiting",
-        minRepeatIntervalMs: 3_600_000,
-      });
+      expect(sendAlert).toHaveBeenCalledWith(
+        {
+          key: "database-not-ready",
+          text: "Database is not ready at start: connection refused. Waiting",
+          minRepeatIntervalMs: 3_600_000,
+        },
+        expect.any(Function),
+      );
       expect(
         recordList.some((record) => record.level === WARN_LEVEL && record.msg === "database not ready at start"),
       ).toBe(true);
@@ -1055,16 +1125,24 @@ describe("createHealthMonitor", () => {
       current.handlePauseSaveFailed("10.0.0.2", new Error("disk full"));
       current.handlePauseSaveFailed("10.0.0.3", new Error("disk full"));
 
-      expect(sendAlert).toHaveBeenNthCalledWith(1, {
-        key: "pause-save-failed:10.0.0.2",
-        text: "Could not store the pause of address 10.0.0.2: disk full. A restart may send requests to a blocked address",
-        minRepeatIntervalMs: 3_600_000,
-      });
-      expect(sendAlert).toHaveBeenNthCalledWith(2, {
-        key: "pause-save-failed:10.0.0.3",
-        text: "Could not store the pause of address 10.0.0.3: disk full. A restart may send requests to a blocked address",
-        minRepeatIntervalMs: 3_600_000,
-      });
+      expect(sendAlert).toHaveBeenNthCalledWith(
+        1,
+        {
+          key: "pause-save-failed:10.0.0.2",
+          text: "Could not store the pause of address 10.0.0.2: disk full. A restart may send requests to a blocked address",
+          minRepeatIntervalMs: 3_600_000,
+        },
+        expect.any(Function),
+      );
+      expect(sendAlert).toHaveBeenNthCalledWith(
+        2,
+        {
+          key: "pause-save-failed:10.0.0.3",
+          text: "Could not store the pause of address 10.0.0.3: disk full. A restart may send requests to a blocked address",
+          minRepeatIntervalMs: 3_600_000,
+        },
+        expect.any(Function),
+      );
       expect(
         recordList.some(
           (record) =>

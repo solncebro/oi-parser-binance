@@ -2,12 +2,19 @@ import { MINUTE_MS } from "../shared/time.js";
 
 const SECOND_MS = 1000;
 const HOUR_MS = 3_600_000;
-const CLOCK_TEXT_START = 11;
-const CLOCK_TEXT_END = 16;
+const DAY_MS = 86_400_000;
 const DATE_TIME_TEXT_END = 16;
+const DAY_CLOCK_TEXT_START = 5;
 
 function formatDuration(durationMs: number): string {
   const safeMs = Math.max(0, durationMs);
+
+  if (safeMs >= DAY_MS) {
+    const dayCount = Math.floor(safeMs / DAY_MS);
+    const hourCount = Math.floor((safeMs % DAY_MS) / HOUR_MS);
+
+    return hourCount === 0 ? `${String(dayCount)} d` : `${String(dayCount)} d ${String(hourCount)} h`;
+  }
 
   if (safeMs >= HOUR_MS) {
     const hourCount = Math.floor(safeMs / HOUR_MS);
@@ -30,12 +37,12 @@ function formatUtcDateTime(timestampMs: number): string {
   return `${new Date(timestampMs).toISOString().slice(0, DATE_TIME_TEXT_END).replace("T", " ")} UTC`;
 }
 
-function formatUtcClock(timestampMs: number): string {
-  return new Date(timestampMs).toISOString().slice(CLOCK_TEXT_START, CLOCK_TEXT_END);
+function formatUtcDayClock(timestampMs: number): string {
+  return new Date(timestampMs).toISOString().slice(DAY_CLOCK_TEXT_START, DATE_TIME_TEXT_END).replace("T", " ");
 }
 
 function pluralize(count: number, singular: string): string {
   return `${String(count)} ${count === 1 ? singular : `${singular}s`}`;
 }
 
-export { formatDuration, formatUtcClock, formatUtcDateTime, pluralize };
+export { formatDuration, formatUtcDateTime, formatUtcDayClock, pluralize };

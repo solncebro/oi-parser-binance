@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createBotRegistry, registerBotCommands } from "@solncebro/telegram-engine";
 
 import type { CommandBot } from "../bot/commandBot.types.js";
+import { ChatDeliveryError } from "./chatDeliveryError.js";
 import { createResilientStarter } from "./resilientStarter.js";
 import type { ResilientStarter } from "./resilientStarter.types.js";
 import type { CreateTelegramBotArgs, TelegramBot } from "./telegramBot.types.js";
@@ -11,7 +12,7 @@ import { describeError, maskBotToken } from "./telegramErrorText.js";
 const BOT_NAME = "oi-parser-binance";
 const BOT_START_RETRY_MS = 60_000;
 const STOP_WAIT_MS = 3000;
-const STOP_RETRY_MS = 50;
+const STOP_RETRY_MS = 100;
 const LAUNCH_ABORTED_TEXT = "Telegram bot was stopped before polling began";
 const ALLOWED_UPDATE_LIST = ["message", "callback_query"] as const;
 
@@ -51,25 +52,29 @@ function createTelegramBot(args: CreateTelegramBotArgs): TelegramBot {
   let isStartRequested = false;
   let isBotStopped = false;
 
-  async function sendText(text: string): Promise<void> {
+  async function sendText(text: string, chatIdList: string[] = telegram.chatIdList): Promise<void> {
     if (sender === undefined) {
       throw new Error("Telegram sender is unavailable");
     }
 
     const failureTextList: string[] = [];
+    const failedChatIdList: string[] = [];
 
-    for (const chatId of telegram.chatIdList) {
+    for (const chatId of chatIdList) {
       try {
         await sender.sendMessage({ message: text, peer: chatId });
       } catch (error) {
+        failedChatIdList.push(chatId);
         failureTextList.push(`chat ${chatId}: ${describeError(error)}`);
       }
     }
 
-    if (failureTextList.length > 0) {
-      throw new Error(
-        `Failed to send to ${String(failureTextList.length)} of ${String(telegram.chatIdList.length)} chats: ${failureTextList.join("; ")}`,
-      );
+    if (failedChatIdList.length > 0) {
+      throw new ChatDeliveryError({
+        message: `Failed to send to ${String(failedChatIdList.length)} of ${String(chatIdList.length)} chats: ${failureTextList.join("; ")}`,
+        failedChatIdList,
+        deliveredChatCount: chatIdList.length - failedChatIdList.length,
+      });
     }
   }
 
@@ -163,15 +168,10 @@ function createTelegramBot(args: CreateTelegramBotArgs): TelegramBot {
     }
   }
 
-  async function stopLaunch(signal: AbortSignal): Promise<void> {
-    while (isLaunchActive && !signal.aborted) {
-      if (await tryStopPolling()) {
-        await launchPromise;
-
-        return;
-      }
-
-      await delay(STOP_RETRY_MS, undefined, { signal }).catch(() => undefined);
+  async function stopLaunch(): Promise<void> {
+    while (isLaunchActive) {
+      await tryStopPolling();
+      await Promise.race([launchPromise, delay(STOP_RETRY_MS, undefined, { ref: false })]);
     }
   }
 
@@ -179,10 +179,7 @@ function createTelegramBot(args: CreateTelegramBotArgs): TelegramBot {
     isBotStopped = true;
     starter?.stop();
 
-    const waitController = new AbortController();
-
-    await waitWithLimit(stopLaunch(waitController.signal), STOP_WAIT_MS);
-    waitController.abort();
+    await waitWithLimit(stopLaunch(), STOP_WAIT_MS);
   }
 
   return { sendText, start, stop };

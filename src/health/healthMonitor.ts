@@ -456,6 +456,21 @@ function createHealthMonitor(args: CreateHealthMonitorArgs): HealthMonitor {
     );
   }
 
+  function handleDataLagCheckFailed(error: unknown): void {
+    raiseProblem(
+      { key: "data-lag-check-failed", title: "Data lag check failing", confirmMs: 0 },
+      {
+        key: "data-lag-check-failed",
+        text: `Data lag check cannot read the database: ${toSafeErrorText(error)}`,
+        minRepeatIntervalMs: SLOW_ALERT_REPEAT_MS,
+      },
+    );
+  }
+
+  function handleDataLagCheckSucceeded(): void {
+    problemTracker.clear("data-lag-check-failed");
+  }
+
   function handleFatalError(error: unknown): void {
     const errorText = toSafeErrorText(error);
 
@@ -496,6 +511,8 @@ function createHealthMonitor(args: CreateHealthMonitorArgs): HealthMonitor {
     handlePauseSaveFailed,
     handlePauseSaved,
     handleDataLag,
+    handleDataLagCheckFailed,
+    handleDataLagCheckSucceeded,
     handleFatalError,
     announceStarted,
     getActiveProblemList,

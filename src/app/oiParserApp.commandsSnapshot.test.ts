@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createTextUpdate, installFakeTelegram } from "../bot/fakeTelegram.testHelper.js";
 import type { FakeTelegram } from "../bot/fakeTelegram.testHelper.types.js";
+import { expectValidLayout, readPlainText } from "../bot/botMarkup.testHelper.js";
 import { createKlineWriter } from "../database/klineWriter.js";
 import { createAppHarness } from "./appHarness.testHelper.js";
 import type { AppHarness } from "./appHarness.testHelper.types.js";
@@ -14,6 +15,14 @@ vi.mock("../health/diskSpace.js", () => ({ readDiskFreePercent: vi.fn(() => Prom
 const ADDRESS_A = "10.6.0.1";
 const BOUNDARY_MS = Date.UTC(2026, 10, 29, 12, 0);
 const OWN_CHAT_ID = "1";
+
+function readLineList(text: string | undefined): string[] {
+  expectValidLayout(text ?? "");
+
+  return readPlainText(text ?? "")
+    .split("\n")
+    .filter((line) => line.length > 0);
+}
 
 describe("oi parser app: Telegram commands see the minute summaries", () => {
   let fake: FakeTelegram;
@@ -62,7 +71,8 @@ describe("oi parser app: Telegram commands see the minute summaries", () => {
       expect(fake.countCalls("getUpdates")).toBeGreaterThan(firstPollCount);
     });
 
-    expect(fake.getSentMessageList()[0]?.text.split("\n")[5]).toBe("Requests (last 10 min): no minute summaries yet");
+    expect(fake.getSentMessageList()[0]?.parseMode).toBe("MarkdownV2");
+    expect(readLineList(fake.getSentMessageList()[0]?.text)).toContain("No minute summaries yet");
 
     await vi.advanceTimersByTimeAsync(15_000);
 
@@ -74,8 +84,11 @@ describe("oi parser app: Telegram commands see the minute summaries", () => {
       expect(fake.countCalls("getUpdates")).toBeGreaterThan(pollCountBefore);
     });
 
-    const requestLine = fake.getSentMessageList()[1]?.text.split("\n")[5] ?? "";
+    const lineList = readLineList(fake.getSentMessageList()[1]?.text);
 
-    expect(requestLine).toMatch(/^Requests \(last 10 min\): \d+ per minute \(address 1: \d+\); peak weight /);
+    expect(fake.getSentMessageList()[1]?.parseMode).toBe("MarkdownV2");
+    expect(lineList.some((line) => /^Requests per minute · avg of \d+ min$/.test(line))).toBe(true);
+    expect(lineList.some((line) => /^Address 1 +\d+$/.test(line))).toBe(true);
+    expect(lineList.some((line) => /^Peak load +(\d+% of 2400|n\/a)$/.test(line))).toBe(true);
   });
 });

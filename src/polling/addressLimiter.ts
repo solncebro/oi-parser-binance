@@ -206,11 +206,27 @@ function createAddressLimiter(args: CreateAddressLimiterArgs): AddressLimiter {
     exchangePauseReason = reason;
   }
 
-  function dropExpiredPause(now: number): void {
-    if (pausedUntil !== null && now >= pausedUntil) {
-      pausedUntil = null;
-      pauseReason = null;
+  function createResumeChange(reason: AddressPauseReasonEnum): AddressStateChange {
+    return {
+      sourceAddress,
+      reason,
+      pausedUntil: null,
+      isResumed: true,
+      detail: null,
+    };
+  }
+
+  function dropExpiredPause(now: number): AddressPauseReasonEnum | null {
+    if (pausedUntil === null || now < pausedUntil) {
+      return null;
     }
+
+    const droppedReason = pauseReason;
+
+    pausedUntil = null;
+    pauseReason = null;
+
+    return droppedReason;
   }
 
   function isSendAllowed(now: number): boolean {
@@ -226,7 +242,7 @@ function createAddressLimiter(args: CreateAddressLimiterArgs): AddressLimiter {
       return null;
     }
 
-    dropExpiredPause(now);
+    const droppedReason = dropExpiredPause(now);
 
     if (response.outcome === ExchangeOutcomeEnum.Banned && response.retryAfterMs === null) {
       return disableForever(response);
@@ -242,11 +258,13 @@ function createAddressLimiter(args: CreateAddressLimiterArgs): AddressLimiter {
 
     const candidate = pickLongerPause(outcomeCandidate, buildWeightCandidate(response, now));
 
-    if (candidate === null) {
-      return null;
+    const candidateChange = candidate === null ? null : applyCandidate(candidate);
+
+    if (candidateChange !== null || droppedReason === null) {
+      return candidateChange;
     }
 
-    return applyCandidate(candidate);
+    return createResumeChange(droppedReason);
   }
 
   function takeResumeChange(now: number): AddressStateChange | null {
@@ -259,13 +277,7 @@ function createAddressLimiter(args: CreateAddressLimiterArgs): AddressLimiter {
     pausedUntil = null;
     pauseReason = null;
 
-    return {
-      sourceAddress,
-      reason: resumedReason,
-      pausedUntil: null,
-      isResumed: true,
-      detail: null,
-    };
+    return createResumeChange(resumedReason);
   }
 
   function restorePause(restoredPausedUntil: number, reason: AddressPauseReasonEnum): void {

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { Telegraf } from "@solncebro/telegram-engine";
 import { vi } from "vitest";
 
@@ -6,14 +9,37 @@ import type {
   CallbackUpdateArgs,
   FakeApiCall,
   FakeApiOptions,
+  FakeCallbackAnswer,
+  FakeEditedMessage,
   FakeSentMessage,
   FakeTelegram,
+  FixtureFile,
   ScriptedFailure,
+  TelegramResponseBody,
   TextUpdateArgs,
 } from "./fakeTelegram.testHelper.types.js";
 
-const BOT_USER = { id: 4242, is_bot: true, first_name: "Parser", username: "oi_parser_test_bot" };
+const FIXTURE_DIRECTORY = path.join(import.meta.dirname, "..", "telegram", "fixtures");
 const BOT_COMMAND_PATTERN = /^\/[a-z_]+/;
+
+function loadFixtureBody(fileName: string): TelegramResponseBody {
+  const fixture = JSON.parse(readFileSync(path.join(FIXTURE_DIRECTORY, fileName), "utf8")) as FixtureFile;
+
+  return JSON.parse(fixture.body) as TelegramResponseBody;
+}
+
+function loadFixtureResult(fileName: string): Record<string, unknown> {
+  const { result } = loadFixtureBody(fileName);
+
+  if (result === undefined) {
+    throw new Error(`The fixture ${fileName} has no result`);
+  }
+
+  return result;
+}
+
+const BOT_USER = loadFixtureResult("getMeOk.json");
+const SEND_MESSAGE_TEMPLATE = loadFixtureResult("sendMessageOk.json");
 
 function findCallApiOwner(): CallApiHost {
   let current: object | null = Object.getPrototypeOf(new Telegraf("1:probe").telegram) as object | null;
@@ -39,6 +65,35 @@ function createAbortError(): Error {
 
 function createTelegramError(code: number, description: string): Error {
   return Object.assign(new Error(`${String(code)}: ${description}`), { code, description });
+}
+
+function createMarkdownRejectedError(): Error {
+  const description = "Bad Request: can't parse entities: Can't find end of the entity starting at byte offset 12";
+
+  return Object.assign(createTelegramError(400, description), {
+    response: { ok: false, error_code: 400, description },
+  });
+}
+
+function createMessageNotModifiedError(): Error {
+  const description =
+    "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the specified message";
+
+  return Object.assign(createTelegramError(400, description), {
+    response: { ok: false, error_code: 400, description },
+  });
+}
+
+function createUnauthorizedError(): Error {
+  const { error_code: code, description } = loadFixtureBody("getMeUnauthorized.json");
+
+  return createTelegramError(Number(code), String(description));
+}
+
+function createChatNotFoundError(): Error {
+  const { error_code: code, description } = loadFixtureBody("sendMessageChatNotFound.json");
+
+  return createTelegramError(Number(code), String(description));
 }
 
 function createChat(chatId: string): Record<string, unknown> {
@@ -157,9 +212,19 @@ function installFakeTelegram(): FakeTelegram {
         return call.payload.timeout === undefined ? Promise.resolve([]) : waitForUpdateList(options?.signal);
       case "sendMessage":
         return Promise.resolve({
+          ...SEND_MESSAGE_TEMPLATE,
           message_id: callList.length,
           date: 1_700_000_000,
-          chat: { id: call.payload.chat_id },
+          chat: { ...(SEND_MESSAGE_TEMPLATE.chat as Record<string, unknown>), id: call.payload.chat_id },
+          text: call.payload.text,
+        });
+      case "editMessageText":
+        return Promise.resolve({
+          ...SEND_MESSAGE_TEMPLATE,
+          message_id: call.payload.message_id,
+          date: 1_700_000_000,
+          chat: { ...(SEND_MESSAGE_TEMPLATE.chat as Record<string, unknown>), id: call.payload.chat_id },
+          text: call.payload.text,
         });
       default:
         return Promise.resolve(true);
@@ -181,7 +246,26 @@ function installFakeTelegram(): FakeTelegram {
         chatId: String(call.payload.chat_id),
         text: String(call.payload.text),
         replyMarkup: call.payload.reply_markup,
+        parseMode: typeof call.payload.parse_mode === "string" ? call.payload.parse_mode : undefined,
       }));
+  }
+
+  function getEditedMessageList(): FakeEditedMessage[] {
+    return callList
+      .filter((call) => call.method === "editMessageText")
+      .map((call) => ({
+        chatId: String(call.payload.chat_id),
+        messageId: Number(call.payload.message_id),
+        text: String(call.payload.text),
+        replyMarkup: call.payload.reply_markup,
+        parseMode: typeof call.payload.parse_mode === "string" ? call.payload.parse_mode : undefined,
+      }));
+  }
+
+  function getCallbackAnswerList(): FakeCallbackAnswer[] {
+    return callList
+      .filter((call) => call.method === "answerCallbackQuery")
+      .map((call) => ({ text: typeof call.payload.text === "string" ? call.payload.text : undefined }));
   }
 
   function countCalls(method: string): number {
@@ -228,6 +312,8 @@ function installFakeTelegram(): FakeTelegram {
     callList,
     callApi,
     getSentMessageList,
+    getEditedMessageList,
+    getCallbackAnswerList,
     countCalls,
     countPollEndCalls,
     enqueueUpdate,
@@ -238,4 +324,13 @@ function installFakeTelegram(): FakeTelegram {
   };
 }
 
-export { createCallbackUpdate, createTelegramError, createTextUpdate, installFakeTelegram };
+export {
+  createCallbackUpdate,
+  createChatNotFoundError,
+  createMarkdownRejectedError,
+  createMessageNotModifiedError,
+  createTelegramError,
+  createTextUpdate,
+  createUnauthorizedError,
+  installFakeTelegram,
+};

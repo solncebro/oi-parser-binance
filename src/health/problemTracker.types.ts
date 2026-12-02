@@ -33,4 +33,9 @@ interface ProblemState {
   isAnnounced: boolean;
 }
 
-export type { CreateProblemTrackerArgs, Problem, ProblemSpec, ProblemState, ProblemTracker };
+interface ParkedResolved {
+  title: string;
+  durationMs: number;
+}
+
+export type { CreateProblemTrackerArgs, ParkedResolved, Problem, ProblemSpec, ProblemState, ProblemTracker };

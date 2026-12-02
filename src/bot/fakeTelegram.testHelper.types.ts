@@ -17,6 +17,30 @@ interface FakeSentMessage {
   chatId: string;
   text: string;
   replyMarkup: unknown;
+  parseMode: string | undefined;
+}
+
+interface FakeEditedMessage {
+  chatId: string;
+  messageId: number;
+  text: string;
+  replyMarkup: unknown;
+  parseMode: string | undefined;
+}
+
+interface FakeCallbackAnswer {
+  text: string | undefined;
+}
+
+interface FixtureFile {
+  body: string;
+}
+
+interface TelegramResponseBody {
+  ok: boolean;
+  result?: Record<string, unknown>;
+  error_code?: number;
+  description?: string;
 }
 
 interface ScriptedFailure {
@@ -28,6 +52,8 @@ interface FakeTelegram {
   callList: FakeApiCall[];
   callApi: Mock<CallApiHost["callApi"]>;
   getSentMessageList(): FakeSentMessage[];
+  getEditedMessageList(): FakeEditedMessage[];
+  getCallbackAnswerList(): FakeCallbackAnswer[];
   countCalls(method: string): number;
   countPollEndCalls(): number;
   enqueueUpdate(update: Record<string, unknown>): void;
@@ -52,8 +78,12 @@ export type {
   CallbackUpdateArgs,
   FakeApiCall,
   FakeApiOptions,
+  FakeCallbackAnswer,
+  FakeEditedMessage,
   FakeSentMessage,
   FakeTelegram,
+  FixtureFile,
   ScriptedFailure,
+  TelegramResponseBody,
   TextUpdateArgs,
 };

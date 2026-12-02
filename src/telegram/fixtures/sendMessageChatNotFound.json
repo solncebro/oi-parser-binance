@@ -1,0 +1,11 @@
+{
+  "source": {
+    "capturedAt": "2026-12-01T15:33:17.804Z",
+    "note": "Captured live with a chat id that does not exist; key masked"
+  },
+  "statusCode": 400,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": "{\"ok\":false,\"error_code\":400,\"description\":\"Bad Request: chat not found\"}"
+}

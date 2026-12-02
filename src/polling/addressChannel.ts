@@ -32,6 +32,16 @@ function createAddressChannel(args: CreateAddressChannelArgs): AddressChannel {
     return limiter.isSendAllowed(Date.now()) && inFlightCount < maxInFlightCount;
   }
 
+  function getPausedUntil(): number | null {
+    const pausedUntil = limiter.getPausedUntil();
+
+    if (pausedUntil === null || pausedUntil <= Date.now()) {
+      return null;
+    }
+
+    return pausedUntil;
+  }
+
   function notifyStateChanged(change: AddressStateChange): void {
     try {
       events.onAddressStateChanged(change);
@@ -89,7 +99,7 @@ function createAddressChannel(args: CreateAddressChannelArgs): AddressChannel {
     return response;
   }
 
-  return { sourceAddress: client.sourceAddress, isSendAllowed, send };
+  return { sourceAddress: client.sourceAddress, isSendAllowed, getPausedUntil, send };
 }
 
 export { createAddressChannel };

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BotReportEnum } from "./bot.types.js";
 import type { ActiveProblem, ProblemEvent } from "./bot.types.js";
+import { expectValidLayout, readPlainText } from "./botMarkup.testHelper.js";
 import type { BotReports } from "./botReports.types.js";
 import { createSnapshot } from "./snapshotRing.testHelper.js";
 import type { BotReportsHarness } from "./botReports.testHelper.types.js";
@@ -9,6 +10,16 @@ import { createBotReportsHarness } from "./botReports.testHelper.js";
 
 const SERVER_TIME_MS = Date.UTC(2026, 10, 29, 12, 31, 40);
 const STARTED_AT_MS = Date.UTC(2026, 10, 29, 8, 49, 29);
+const TIME_LINE = "2026-11-29 12:31 UTC";
+const DATABASE_ERROR_LINE = "Database unavailable: connect failed postgres://***";
+
+function readLineList(text: string): string[] {
+  expectValidLayout(text);
+
+  return readPlainText(text)
+    .split("\n")
+    .filter((line) => line.length > 0);
+}
 
 describe("bot reports", () => {
   let harness: BotReportsHarness;
@@ -17,7 +28,7 @@ describe("bot reports", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(SERVER_TIME_MS);
-    harness = createBotReportsHarness({ startedAtMs: STARTED_AT_MS });
+    harness = createBotReportsHarness({ appStartedAtMs: STARTED_AT_MS, pollingStartedAtMs: STARTED_AT_MS });
     reports = harness.reports;
   });
 
@@ -44,15 +55,55 @@ describe("bot reports", () => {
     );
     harness.problemSource.activeProblemList.push({ key: "k", title: "T", text: "x", sinceMs: SERVER_TIME_MS });
 
-    expect((await reports.build(BotReportEnum.Status)).split("\n")).toEqual([
-      "Status 2026-11-29 12:31 UTC",
-      "Verdict: PROBLEMS — 1 active, see /problems",
-      "Version 01234567, uptime 3 h 42 min",
-      "Coins: 3 in list; 2 complete in the last full minute; 2 with gaps in the last hour",
-      "Data lag: median 1 min 43 s, max 3 min 13 s",
-      "Requests (last 10 min): 400 per minute (address 1: 400); peak weight 390 of 2400",
-      "Paused addresses: none; exchange errors: 0; write failures: 0",
+    expect(readLineList(await reports.build(BotReportEnum.Status))).toEqual([
+      "🔴 STATUS — 1 PROBLEM",
+      TIME_LINE,
+      "Active problems",
+      "• T — 0 s",
+      "Details: /problems",
+      "App",
+      "Version           01234567",
+      "Uptime            3 h 42 min",
+      "Coins",
+      "In list           3",
+      "Full last minute  2",
+      "With gaps, 1 h    2 ⚠️",
+      "Data lag",
+      "Median            1 min 43 s",
+      "Worst             3 min 13 s",
+      "Requests per minute · avg of 1 min",
+      "Address 1         400",
+      "Total             400",
+      "Peak load         16% of 2400",
+      "Health",
+      "Paused addresses  none",
+      "Exchange errors   0",
+      "Write failures    0",
     ]);
+  });
+
+  it("names every active problem in the status", async () => {
+    harness.database.readServerTimeMs.mockResolvedValue(SERVER_TIME_MS);
+    harness.problemSource.activeProblemList.push(
+      { key: "a", title: "Exchange silent", text: "x", sinceMs: SERVER_TIME_MS - 120_000 },
+      { key: "b", title: "Data lag", text: "y", sinceMs: SERVER_TIME_MS - 3_600_000 },
+    );
+
+    const lineList = readLineList(await reports.build(BotReportEnum.Status));
+
+    expect(lineList[0]).toBe("🔴 STATUS — 2 PROBLEMS");
+    expect(lineList).toContain("• Exchange silent — 2 min");
+    expect(lineList).toContain("• Data lag — 1 h");
+  });
+
+  it("puts the time line second in all four reports", async () => {
+    harness.database.readServerTimeMs.mockResolvedValue(SERVER_TIME_MS);
+    harness.database.readCoverage.mockResolvedValue({ minuteCountBySymbol: { AAAUSDT: 60 }, lastMinuteSymbolCount: 1 });
+    harness.database.readLastTimeBySymbol.mockResolvedValue({ AAAUSDT: SERVER_TIME_MS - 5000 });
+
+    for (const report of [BotReportEnum.Status, BotReportEnum.Gaps, BotReportEnum.Lag, BotReportEnum.Problems]) {
+      expect(readLineList(await reports.build(report))[1]).toBe(TIME_LINE);
+    }
   });
 
   it("asks the database for the last whole hour before the current minute, by the database clock", async () => {
@@ -69,18 +120,26 @@ describe("bot reports", () => {
   });
 
   it("expects fewer minutes after a recent start and writes it in the gaps header", async () => {
-    harness = createBotReportsHarness({ startedAtMs: Date.UTC(2026, 10, 29, 11, 54, 10) });
+    harness = createBotReportsHarness({
+      appStartedAtMs: STARTED_AT_MS,
+      pollingStartedAtMs: Date.UTC(2026, 10, 29, 11, 54, 10),
+    });
     harness.database.readServerTimeMs.mockResolvedValue(SERVER_TIME_MS);
     harness.database.readCoverage.mockResolvedValue({
       minuteCountBySymbol: { BTCUSDT: 30 },
       lastMinuteSymbolCount: 1,
     });
 
-    expect((await harness.reports.build(BotReportEnum.Gaps)).split("\n")).toEqual([
-      "Gaps in the last 60 min (expected 36 min per coin)",
-      "BTCUSDT  30/36  6",
-      "2 coins without any row",
-      "Total: 3 coins with gaps, 78 minutes missing",
+    expect(readLineList(await harness.reports.build(BotReportEnum.Gaps))).toEqual([
+      "🟡 GAPS — last 35 min (since the start)",
+      TIME_LINE,
+      "Summary",
+      "Coins with gaps   3 of 3",
+      "Minutes missing   75",
+      "No rows at all    2 coins",
+      "Coin             Have  Missing",
+      "BTCUSDT         30/35        5",
+      "Shown 1 of 1, worst first",
     ]);
   });
 
@@ -92,7 +151,7 @@ describe("bot reports", () => {
 
     expect(harness.database.readLastTimeBySymbol).toHaveBeenCalledWith(SERVER_TIME_MS - 3_600_000);
     expect(harness.database.readCoverage).not.toHaveBeenCalled();
-    expect(text.split("\n")[0]).toBe("AAAUSDT  5 s");
+    expect(readLineList(text)).toContain("AAAUSDT         5 s");
   });
 
   it("builds the problems from the source without touching the database", async () => {
@@ -104,9 +163,12 @@ describe("bot reports", () => {
     harness.problemSource.eventList.push(...eventList);
     harness.problemSource.activeProblemList.push(...activeProblemList);
 
-    expect(await reports.build(BotReportEnum.Problems)).toBe(
-      "No active problems\nRecent events:\n12:31 raised: Data gap",
-    );
+    expect(readLineList(await reports.build(BotReportEnum.Problems))).toEqual([
+      "🟢 PROBLEMS — none active",
+      TIME_LINE,
+      "Recent events",
+      "11-29 12:31 🔴 Data gap — raised",
+    ]);
     expect(harness.problemSource.getRecentEventList).toHaveBeenCalledWith(10);
     expect(harness.database.readServerTimeMs).not.toHaveBeenCalled();
   });
@@ -114,12 +176,13 @@ describe("bot reports", () => {
   it("answers with the database line and a safe text when the database fails, in every report that needs it", async () => {
     harness.database.readServerTimeMs.mockRejectedValue(new Error("connect failed postgres://u:secretPassword9@h/db"));
 
-    expect(await reports.build(BotReportEnum.Gaps)).toBe("Database unavailable: connect failed postgres://***");
-    expect(await reports.build(BotReportEnum.Lag)).toBe("Database unavailable: connect failed postgres://***");
-    expect((await reports.build(BotReportEnum.Status)).split("\n").slice(3, 5)).toEqual([
-      "Coins: 3 in list",
-      "Database unavailable: connect failed postgres://***",
-    ]);
+    expect(readLineList(await reports.build(BotReportEnum.Gaps))).toEqual(["⚠️ GAPS", TIME_LINE, DATABASE_ERROR_LINE]);
+    expect(readLineList(await reports.build(BotReportEnum.Lag))).toEqual(["⚠️ LAG", TIME_LINE, DATABASE_ERROR_LINE]);
+
+    const statusLineList = readLineList(await reports.build(BotReportEnum.Status));
+
+    expect(statusLineList).toContain("In list           3");
+    expect(statusLineList).toContain(`⚠️ ${DATABASE_ERROR_LINE}`);
     expect(harness.memoryLogger.recordList.filter((record) => record.level === 50)).toHaveLength(3);
     expect(JSON.stringify(harness.memoryLogger.recordList)).not.toContain("secretPassword9");
   });
@@ -128,19 +191,22 @@ describe("bot reports", () => {
     harness.database.readServerTimeMs.mockResolvedValue(SERVER_TIME_MS);
     harness.database.readCoverage.mockRejectedValue(new Error("canceling statement due to statement timeout"));
 
-    expect(await reports.build(BotReportEnum.Gaps)).toBe(
+    expect(readLineList(await reports.build(BotReportEnum.Gaps))).toEqual([
+      "⚠️ GAPS",
+      TIME_LINE,
       "Database unavailable: canceling statement due to statement timeout",
-    );
+    ]);
   });
 
   it("builds a status with no rows in the last hour", async () => {
     harness.database.readServerTimeMs.mockResolvedValue(SERVER_TIME_MS);
 
-    const lineList = (await reports.build(BotReportEnum.Status)).split("\n");
+    const lineList = readLineList(await reports.build(BotReportEnum.Status));
 
-    expect(lineList[3]).toBe("Coins: 3 in list; 0 complete in the last full minute; 3 with gaps in the last hour");
-    expect(lineList[4]).toBe("Data lag: no rows in the last 60 min");
-    expect(lineList[5]).toBe("Requests (last 10 min): no minute summaries yet");
+    expect(lineList).toContain("Full last minute  0");
+    expect(lineList).toContain("With gaps, 1 h    3 ⚠️");
+    expect(lineList).toContain("No rows in the last 60 min");
+    expect(lineList).toContain("No minute summaries yet");
   });
 
   it("uses only the last ten snapshots in the status", async () => {
@@ -150,6 +216,9 @@ describe("bot reports", () => {
       harness.snapshotRing.add(createSnapshot({ count: index < 10 ? 1000 : 100 }));
     }
 
-    expect((await reports.build(BotReportEnum.Status)).split("\n")[5]).toContain("100 per minute");
+    const lineList = readLineList(await reports.build(BotReportEnum.Status));
+
+    expect(lineList).toContain("Requests per minute · avg of 10 min");
+    expect(lineList).toContain("Total             100");
   });
 });

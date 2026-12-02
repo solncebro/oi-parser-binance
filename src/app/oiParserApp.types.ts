@@ -8,6 +8,7 @@ import type {
 } from "../database/addressPauseStore.types.js";
 import type { KlineFlusher } from "../database/klineFlusher.types.js";
 import type { CreateDataLagQueryArgs, DataLagQuery } from "../health/dataLagQuery.types.js";
+import type { ProblemSource } from "../bot/bot.types.js";
 import type { BotDatabase, CreateBotDatabaseArgs } from "../bot/botDatabase.types.js";
 import type { HealthMonitor } from "../health/healthMonitor.types.js";
 import type { SummaryContext } from "../health/minuteSummary.types.js";
@@ -86,6 +87,13 @@ interface AssembledParts {
   workerList: AddressWorker[];
 }
 
+interface StartCommandBotArgs {
+  assembled: AssembledParts;
+  problemSource: ProblemSource;
+  appStartedAtMs: number;
+  pollingStartedAtMs: number;
+}
+
 interface DatabaseReadyState {
   pauseStore: AddressPauseStore;
   storedPauseList: StoredAddressPause[];
@@ -111,4 +119,5 @@ export type {
   DatabaseReadyState,
   DataLagQueryFactory,
   OiParserApp,
+  StartCommandBotArgs,
 };

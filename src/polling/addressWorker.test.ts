@@ -323,8 +323,14 @@ describe("createAddressWorker", () => {
   it("retries a symbol whose request was not sent by the channel", async () => {
     const queue = createSymbolQueue();
     const logLineList: Record<string, unknown>[] = [];
+    const channel = {
+      sourceAddress: "10.0.0.5",
+      isSendAllowed: () => true,
+      getPausedUntil: () => null,
+      send: () => Promise.resolve(null),
+    };
     const worker = createAddressWorker({
-      channel: { sourceAddress: "10.0.0.5", isSendAllowed: () => true, send: () => Promise.resolve(null) },
+      channel,
       queue,
       weightBudgetPerAddress: 1200,
       logger: createLogger(logLineList),

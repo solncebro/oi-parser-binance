@@ -36,4 +36,4 @@ interface AddressWorker {
   stop(): Promise<void>;
 }
 
-export type { AddressWorker, CreateAddressWorkerArgs, SweepSettings };
+export type { AddressWorker, CreateAddressWorkerArgs, OiSampleHandler, SweepSettings };

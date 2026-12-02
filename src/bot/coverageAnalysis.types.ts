@@ -1,6 +1,6 @@
 interface CoverageWindowArgs {
   serverTimeMs: number;
-  startedAtMs: number;
+  pollingStartedAtMs: number;
 }
 
 interface CoverageWindow {
@@ -13,7 +13,7 @@ interface CoverageWindow {
 interface AnalyzeCoverageArgs {
   minuteCountBySymbol: Record<string, number>;
   lastMinuteSymbolCount: number;
-  symbolCount: number;
+  symbolList: string[];
   expectedMinuteCount: number;
 }
 
@@ -26,6 +26,7 @@ interface SymbolGap {
 interface CoverageAnalysis {
   symbolCount: number;
   lastMinuteSymbolCount: number;
+  expectedMinuteCount: number;
   gapSymbolCount: number;
   unknownSymbolCount: number;
   totalMissingMinuteCount: number;
@@ -34,6 +35,7 @@ interface CoverageAnalysis {
 
 interface AnalyzeLagArgs {
   lastTimeBySymbol: Record<string, number>;
+  symbolList: string[];
   serverTimeMs: number;
 }
 

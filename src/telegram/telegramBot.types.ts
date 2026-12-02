@@ -10,7 +10,7 @@ interface CreateTelegramBotArgs {
 }
 
 interface TelegramBot {
-  sendText(text: string): Promise<void>;
+  sendText(text: string, chatIdList?: string[]): Promise<void>;
   start(commandBot: CommandBot): void;
   stop(): Promise<void>;
 }

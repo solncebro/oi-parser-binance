@@ -1,109 +1,19 @@
-import pino from "pino";
-import type { Logger } from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ExchangeOutcomeEnum, SweepResultEnum } from "../shared/oiParser.types.js";
-import { createAddressChannel } from "./addressChannel.js";
-import { createAddressLimiter } from "./addressLimiter.js";
-import { createAddressWorker } from "./addressWorker.js";
-import type { CreateSweepFixtureArgs, RestoredCounter, SweepFixture } from "./addressWorker.sweep.testHelper.types.js";
-import { INVALID_SYMBOL_ERROR_CODE } from "./exchangeErrorCode.js";
 import {
-  createExchangeResponse,
-  createFakeBinanceClient,
-  createRecordedChannelEvents,
-} from "./fakeBinanceClient.testHelper.js";
-import { createSymbolQueue } from "./symbolQueue.js";
+  createSweepFixture,
+  createSymbolList,
+  DENSE_SWEEP_SHARE_PERCENT,
+  DENSE_WINDOW_END_MS,
+  DENSE_WINDOW_START_MS,
+  END_GUARD_MS,
+  MAX_IN_FLIGHT_COUNT,
+  START_TIME,
+} from "./addressWorker.sweep.testHelper.js";
+import { INVALID_SYMBOL_ERROR_CODE } from "./exchangeErrorCode.js";
+import { createExchangeResponse } from "./fakeBinanceClient.testHelper.js";
 import { buildSweepSchedule } from "./sweepSchedule.js";
-
-const START_TIME = 1_800_000_000_000;
-const DENSE_WINDOW_START_MS = 2400;
-const DENSE_WINDOW_END_MS = 7600;
-const DENSE_SWEEP_SHARE_PERCENT = 50;
-const END_GUARD_MS = 2000;
-const MAX_IN_FLIGHT_COUNT = 128;
-
-function createLogger(logLineList: Record<string, unknown>[]): Logger {
-  return pino(
-    { level: "debug" },
-    {
-      write(line: string): void {
-        logLineList.push(JSON.parse(line) as Record<string, unknown>);
-      },
-    },
-  );
-}
-
-function createSymbolList(symbolCount: number): string[] {
-  return Array.from({ length: symbolCount }, (_unused, index) => `SYM${String(index).padStart(3, "0")}USDT`);
-}
-
-function createSweepFixture(args: CreateSweepFixtureArgs): SweepFixture {
-  const queue = createSymbolQueue();
-  const logLineList: Record<string, unknown>[] = [];
-  const unavailableDetailList: string[] = [];
-  const restoredCount: RestoredCounter = { value: 0 };
-  const clientList = Array.from({ length: args.addressCount }, (_unused, index) =>
-    createFakeBinanceClient({ sourceAddress: `10.0.0.${String(index + 1)}` }),
-  );
-  const eventsList = clientList.map(() => createRecordedChannelEvents());
-  const resultListByAddress: SweepResultEnum[][] = clientList.map(() => []);
-  const durationListByAddress: number[][] = clientList.map(() => []);
-  const carriedOverListByAddress: number[][] = clientList.map(() => []);
-  const workerList = clientList.map((client, addressIndex) =>
-    createAddressWorker({
-      channel: createAddressChannel({
-        client,
-        limiter: createAddressLimiter({ sourceAddress: client.sourceAddress, weightPauseThreshold: 2000 }),
-        events: eventsList[addressIndex] ?? createRecordedChannelEvents(),
-        maxInFlightCount: args.maxInFlightCount ?? MAX_IN_FLIGHT_COUNT,
-      }),
-      queue,
-      weightBudgetPerAddress: args.weightBudgetPerAddress,
-      logger: createLogger(logLineList),
-      onSample: () => undefined,
-      sweep: {
-        addressIndex,
-        addressCount: args.addressCount,
-        denseWindowStartMs: DENSE_WINDOW_START_MS,
-        denseWindowEndMs: DENSE_WINDOW_END_MS,
-        denseSweepSharePercent: DENSE_SWEEP_SHARE_PERCENT,
-        endGuardMs: END_GUARD_MS,
-        maxInFlightCount: args.maxInFlightCount ?? MAX_IN_FLIGHT_COUNT,
-        onSweepResult: (result) => {
-          resultListByAddress[addressIndex]?.push(result);
-        },
-        onSweepDuration: (durationMs) => {
-          durationListByAddress[addressIndex]?.push(durationMs);
-        },
-        onSweepCarriedOver: (count) => {
-          carriedOverListByAddress[addressIndex]?.push(count);
-        },
-        onScheduleUnavailable: (detail) => {
-          unavailableDetailList.push(detail);
-        },
-        onScheduleRestored: () => {
-          restoredCount.value += 1;
-        },
-      },
-    }),
-  );
-
-  queue.replaceSymbolList(createSymbolList(args.symbolCount));
-
-  return {
-    clientList,
-    workerList,
-    eventsList,
-    queue,
-    resultListByAddress,
-    durationListByAddress,
-    carriedOverListByAddress,
-    unavailableDetailList,
-    restoredCount,
-    logLineList,
-  };
-}
 
 function countByTime(timeList: number[]): Map<number, number> {
   const countMap = new Map<number, number>();
@@ -206,7 +116,7 @@ describe("createAddressWorker in sweep mode", () => {
     const client = fixture.clientList[0];
 
     client?.enqueueResponse(
-      createExchangeResponse({ outcome: ExchangeOutcomeEnum.RateLimited, httpStatus: 429, retryAfterMs: 20_000 }),
+      createExchangeResponse({ outcome: ExchangeOutcomeEnum.RateLimited, httpStatus: 429, retryAfterMs: 70_000 }),
     );
     fixture.workerList[0]?.start();
     await vi.advanceTimersByTimeAsync(DENSE_WINDOW_END_MS + 1000);
@@ -348,7 +258,7 @@ describe("createAddressWorker in sweep mode", () => {
 
     await vi.advanceTimersByTimeAsync(DENSE_WINDOW_END_MS);
 
-    expect(fixture.resultListByAddress[0]).toEqual([SweepResultEnum.SkippedByPause, SweepResultEnum.SkippedByPause]);
+    expect(fixture.resultListByAddress[0]).toEqual([SweepResultEnum.SkippedByPause]);
 
     await vi.advanceTimersByTimeAsync(60_000 - DENSE_WINDOW_END_MS + DENSE_WINDOW_START_MS + 1);
     await fixture.workerList[0]?.stop();
@@ -390,7 +300,7 @@ describe("createAddressWorker in sweep mode", () => {
     expect(client?.requestedSymbolList).toEqual([...symbolList, symbolList[1], symbolList[2]]);
   });
 
-  it("does not retry a failed or rejected request inside the same sweep", async () => {
+  it("retries a failed or rejected request once inside the same sweep", async () => {
     const fixture = createSweepFixture({ addressCount: 1, symbolCount: 3, weightBudgetPerAddress: 6 });
     const client = fixture.clientList[0];
 
@@ -404,7 +314,9 @@ describe("createAddressWorker in sweep mode", () => {
     await vi.advanceTimersByTimeAsync(DENSE_WINDOW_START_MS + 1000);
     await fixture.workerList[0]?.stop();
 
-    expect(client?.requestedSymbolList).toEqual(createSymbolList(3));
+    const symbolList = createSymbolList(3);
+
+    expect(client?.requestedSymbolList).toEqual([...symbolList, symbolList[0], symbolList[1]]);
     expect(fixture.queue.getSize()).toBe(3);
   });
 

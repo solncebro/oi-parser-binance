@@ -16,8 +16,8 @@ interface LatestRowTimeReader {
   (): Promise<LatestRowTimes>;
 }
 
-interface SymbolCountReader {
-  (): number;
+interface SymbolListReader {
+  (): string[];
 }
 
 interface UptimeReader {
@@ -31,7 +31,7 @@ interface SymbolLag {
 
 interface EvaluateDataLagInput {
   latestRowTimes: LatestRowTimes;
-  symbolCount: number;
+  symbolList: string[];
 }
 
 interface DataLagVerdict {
@@ -43,9 +43,9 @@ interface DataLagVerdict {
 
 interface CreateDataLagMonitorArgs {
   readLatestRowTimeList: LatestRowTimeReader;
-  getSymbolCount: SymbolCountReader;
+  getSymbolList: SymbolListReader;
   getUptimeMs: UptimeReader;
-  healthMonitor: Pick<HealthMonitor, "handleDataLag">;
+  healthMonitor: Pick<HealthMonitor, "handleDataLag" | "handleDataLagCheckFailed" | "handleDataLagCheckSucceeded">;
   logger: Logger;
   intervalMs?: number;
 }
@@ -63,7 +63,7 @@ export type {
   LatestRowTime,
   LatestRowTimeReader,
   LatestRowTimes,
-  SymbolCountReader,
   SymbolLag,
+  SymbolListReader,
   UptimeReader,
 };

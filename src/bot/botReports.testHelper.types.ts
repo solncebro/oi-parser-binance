@@ -7,7 +7,8 @@ import type { BotReports } from "./botReports.types.js";
 import type { SnapshotRing } from "./snapshotRing.types.js";
 
 interface CreateBotReportsHarnessArgs {
-  startedAtMs: number;
+  appStartedAtMs: number;
+  pollingStartedAtMs: number;
 }
 
 interface FakeBotDatabase extends BotDatabase {

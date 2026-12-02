@@ -22,7 +22,7 @@ describe("evaluateDataLag", () => {
     const symbolList = createSymbolList(10, "A");
     const verdict = evaluateDataLag({
       latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: createRowList(symbolList, 30_000) },
-      symbolCount: 10,
+      symbolList,
     });
 
     expect(verdict.isProblem).toBe(false);
@@ -36,7 +36,7 @@ describe("evaluateDataLag", () => {
         serverNowMs: SERVER_NOW_MS,
         rowList: [{ symbol: "AAAUSDT", lastTimeMs: SERVER_NOW_MS - 45_000 }],
       },
-      symbolCount: 1,
+      symbolList: ["AAAUSDT"],
     });
 
     expect(verdict.worstList).toEqual([{ symbol: "AAAUSDT", lagMs: 45_000 }]);
@@ -48,7 +48,7 @@ describe("evaluateDataLag", () => {
         serverNowMs: SERVER_NOW_MS,
         rowList: [{ symbol: "AAAUSDT", lastTimeMs: SERVER_NOW_MS + 5000 }],
       },
-      symbolCount: 1,
+      symbolList: ["AAAUSDT"],
     });
 
     expect(verdict.medianLagMs).toBe(0);
@@ -58,11 +58,11 @@ describe("evaluateDataLag", () => {
     const symbolList = createSymbolList(5, "A");
     const above = evaluateDataLag({
       latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: createRowList(symbolList, 120_001) },
-      symbolCount: 5,
+      symbolList,
     });
     const exact = evaluateDataLag({
       latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: createRowList(symbolList, 120_000) },
-      symbolCount: 5,
+      symbolList,
     });
 
     expect(above.isProblem).toBe(true);
@@ -79,23 +79,24 @@ describe("evaluateDataLag", () => {
           { symbol: "BBBUSDT", lastTimeMs: SERVER_NOW_MS - 50_000 },
         ],
       },
-      symbolCount: 2,
+      symbolList: ["AAAUSDT", "BBBUSDT"],
     });
 
     expect(verdict.medianLagMs).toBe(30_000);
   });
 
   it("is a problem when more coins than 2 percent of the list lag behind more than 5 minutes", () => {
-    const freshList = createRowList(createSymbolList(980, "F"), 30_000);
+    const freshSymbolList = createSymbolList(980, "F");
+    const freshList = createRowList(freshSymbolList, 30_000);
     const twentyBehind = createRowList(createSymbolList(20, "L"), 400_000);
     const twentyOneBehind = createRowList(createSymbolList(21, "L"), 400_000);
     const atLimit = evaluateDataLag({
       latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: [...freshList, ...twentyBehind] },
-      symbolCount: 1000,
+      symbolList: [...freshSymbolList, ...createSymbolList(20, "L")],
     });
     const overLimit = evaluateDataLag({
       latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: [...freshList.slice(1), ...twentyOneBehind] },
-      symbolCount: 1000,
+      symbolList: [...freshSymbolList.slice(1), ...createSymbolList(21, "L")],
     });
 
     expect(atLimit.laggardCount).toBe(20);
@@ -105,20 +106,21 @@ describe("evaluateDataLag", () => {
   });
 
   it("allows three laggards in a short list and reports four", () => {
-    const freshList = createRowList(createSymbolList(96, "F"), 30_000);
+    const freshSymbolList = createSymbolList(96, "F");
+    const freshList = createRowList(freshSymbolList, 30_000);
     const atLimit = evaluateDataLag({
       latestRowTimes: {
         serverNowMs: SERVER_NOW_MS,
         rowList: [...freshList, ...createRowList(createSymbolList(3, "L"), 400_000)],
       },
-      symbolCount: 99,
+      symbolList: [...freshSymbolList, ...createSymbolList(3, "L")],
     });
     const overLimit = evaluateDataLag({
       latestRowTimes: {
         serverNowMs: SERVER_NOW_MS,
         rowList: [...freshList, ...createRowList(createSymbolList(4, "L"), 400_000)],
       },
-      symbolCount: 100,
+      symbolList: [...freshSymbolList, ...createSymbolList(4, "L")],
     });
 
     expect(atLimit.isProblem).toBe(false);
@@ -134,7 +136,7 @@ describe("evaluateDataLag", () => {
           ...createRowList(createSymbolList(5, "L"), 300_000),
         ],
       },
-      symbolCount: 10,
+      symbolList: [...createSymbolList(5, "F"), ...createSymbolList(5, "L")],
     });
 
     expect(verdict.laggardCount).toBe(0);
@@ -143,7 +145,7 @@ describe("evaluateDataLag", () => {
   it("counts a coin without any row in the last 10 minutes as lagging by 10 minutes", () => {
     const verdict = evaluateDataLag({
       latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: createRowList(createSymbolList(6, "F"), 30_000) },
-      symbolCount: 10,
+      symbolList: [...createSymbolList(6, "F"), ...createSymbolList(4, "M")],
     });
 
     expect(verdict.laggardCount).toBe(4);
@@ -154,7 +156,7 @@ describe("evaluateDataLag", () => {
   it("is not a problem when only a few coins have no rows", () => {
     const verdict = evaluateDataLag({
       latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: createRowList(createSymbolList(97, "F"), 30_000) },
-      symbolCount: 100,
+      symbolList: [...createSymbolList(97, "F"), ...createSymbolList(3, "M")],
     });
 
     expect(verdict.laggardCount).toBe(3);
@@ -162,7 +164,10 @@ describe("evaluateDataLag", () => {
   });
 
   it("is a problem when no coin has a row but the list is not empty", () => {
-    const verdict = evaluateDataLag({ latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: [] }, symbolCount: 50 });
+    const verdict = evaluateDataLag({
+      latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: [] },
+      symbolList: createSymbolList(50, "M"),
+    });
 
     expect(verdict.isProblem).toBe(true);
     expect(verdict.medianLagMs).toBe(600_000);
@@ -171,9 +176,27 @@ describe("evaluateDataLag", () => {
   });
 
   it("is not a problem for an empty list of coins", () => {
-    const verdict = evaluateDataLag({ latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: [] }, symbolCount: 0 });
+    const verdict = evaluateDataLag({ latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: [] }, symbolList: [] });
 
     expect(verdict).toEqual({ isProblem: false, medianLagMs: 0, laggardCount: 0, worstList: [] });
+  });
+
+  it("ignores rows of coins that left the list", () => {
+    const verdict = evaluateDataLag({
+      latestRowTimes: {
+        serverNowMs: SERVER_NOW_MS,
+        rowList: [
+          { symbol: "AAAUSDT", lastTimeMs: SERVER_NOW_MS - 30_000 },
+          { symbol: "OLD1USDT", lastTimeMs: SERVER_NOW_MS - 500_000 },
+          { symbol: "OLD2USDT", lastTimeMs: SERVER_NOW_MS - 500_000 },
+        ],
+      },
+      symbolList: ["AAAUSDT", "BBBUSDT"],
+    });
+
+    expect(verdict.worstList).toEqual([{ symbol: "AAAUSDT", lagMs: 30_000 }]);
+    expect(verdict.laggardCount).toBe(1);
+    expect(verdict.medianLagMs).toBe(315_000);
   });
 
   it("lists up to five worst coins, the largest lag first, ties by name", () => {
@@ -186,7 +209,10 @@ describe("evaluateDataLag", () => {
       { symbol: "FFFUSDT", lastTimeMs: SERVER_NOW_MS - 10_000 },
       { symbol: "GGGUSDT", lastTimeMs: SERVER_NOW_MS - 400_000 },
     ];
-    const verdict = evaluateDataLag({ latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList }, symbolCount: 7 });
+    const verdict = evaluateDataLag({
+      latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList },
+      symbolList: rowList.map((row) => row.symbol),
+    });
 
     expect(verdict.worstList).toEqual([
       { symbol: "AAAUSDT", lagMs: 500_000 },
@@ -210,9 +236,13 @@ describe("createDataLagMonitor", () => {
 
     return createDataLagMonitor({
       readLatestRowTimeList: harness.readLatestRowTimeList,
-      getSymbolCount: () => harness.state.symbolCount,
+      getSymbolList: () => harness.state.symbolList,
       getUptimeMs: () => harness.state.uptimeMs,
-      healthMonitor: { handleDataLag: harness.handleDataLag },
+      healthMonitor: {
+        handleDataLag: harness.handleDataLag,
+        handleDataLagCheckFailed: harness.handleDataLagCheckFailed,
+        handleDataLagCheckSucceeded: harness.handleDataLagCheckSucceeded,
+      },
       logger: memoryLogger.logger,
     });
   }
@@ -223,7 +253,7 @@ describe("createDataLagMonitor", () => {
 
     const state: DataLagHarness["state"] = {
       uptimeMs: 600_000,
-      symbolCount: 3,
+      symbolList: ["AAAUSDT", "BBBUSDT", "CCCUSDT"],
       latestRowTimes: { serverNowMs: SERVER_NOW_MS, rowList: createRowList(["AAAUSDT", "BBBUSDT", "CCCUSDT"], 30_000) },
     };
 
@@ -235,6 +265,8 @@ describe("createDataLagMonitor", () => {
           : Promise.resolve(state.latestRowTimes),
       ),
       handleDataLag: vi.fn(),
+      handleDataLagCheckFailed: vi.fn(),
+      handleDataLagCheckSucceeded: vi.fn(),
     };
     monitor = createMonitor();
   });
@@ -261,11 +293,11 @@ describe("createDataLagMonitor", () => {
     expect(harness.handleDataLag).toHaveBeenCalledTimes(2);
   });
 
-  it("takes the current number of coins at every check", async () => {
+  it("takes the current list of coins at every check", async () => {
     monitor.start();
-    harness.state.symbolCount = 3;
+    harness.state.symbolList = ["AAAUSDT", "BBBUSDT", "CCCUSDT"];
     await vi.advanceTimersByTimeAsync(60_000);
-    harness.state.symbolCount = 300;
+    harness.state.symbolList = createSymbolList(300, "M");
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(harness.handleDataLag.mock.calls[0]?.[0].isProblem).toBe(false);
@@ -299,10 +331,48 @@ describe("createDataLagMonitor", () => {
     expect(JSON.stringify(warnRecord)).not.toContain("secret");
     expect(JSON.stringify(warnRecord)).toContain("postgres://***");
 
+    await vi.advanceTimersByTimeAsync(180_000);
+
+    expect(harness.handleDataLagCheckFailed).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(harness.handleDataLagCheckFailed).toHaveBeenCalledTimes(1);
+
     harness.state.latestRowTimes = { serverNowMs: SERVER_NOW_MS, rowList: createRowList(["AAAUSDT"], 30_000) };
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(harness.handleDataLag).toHaveBeenCalledTimes(1);
+  });
+
+  it("raises the check problem after five failed reads in a row and clears it on the first good read", async () => {
+    const failure = new Error("connection lost");
+
+    harness.state.latestRowTimes = failure;
+    monitor.start();
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+
+    expect(harness.handleDataLagCheckFailed).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(harness.handleDataLagCheckFailed).toHaveBeenCalledTimes(1);
+    expect(harness.handleDataLagCheckFailed).toHaveBeenLastCalledWith(failure);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(harness.handleDataLagCheckFailed).toHaveBeenCalledTimes(2);
+    expect(harness.handleDataLagCheckSucceeded).not.toHaveBeenCalled();
+
+    harness.state.latestRowTimes = { serverNowMs: SERVER_NOW_MS, rowList: createRowList(["AAAUSDT"], 30_000) };
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(harness.handleDataLagCheckSucceeded).toHaveBeenCalledTimes(1);
+
+    harness.state.latestRowTimes = failure;
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+
+    expect(harness.handleDataLagCheckFailed).toHaveBeenCalledTimes(2);
   });
 
   it("keeps running when the health monitor throws", async () => {

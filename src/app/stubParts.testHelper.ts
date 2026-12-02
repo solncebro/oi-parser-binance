@@ -33,6 +33,7 @@ function createStubAddressChannel(args: CreateStubAddressChannelArgs): StubAddre
     failure: null,
     sendCount: 0,
     isSendAllowed: () => channel.isOpen,
+    getPausedUntil: () => null,
     send,
   };
 
@@ -65,6 +66,8 @@ function createStubHealthMonitor(): StubHealthMonitor {
     handlePauseSaveFailed: () => undefined,
     handlePauseSaved: () => undefined,
     handleDataLag: () => undefined,
+    handleDataLagCheckFailed: () => undefined,
+    handleDataLagCheckSucceeded: () => undefined,
     handleFatalError: () => undefined,
     announceStarted: () => undefined,
     getActiveProblemList: () => [],

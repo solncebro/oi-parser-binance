@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createCommandBot } from "../bot/commandBot.js";
+import type { CommandBot } from "../bot/commandBot.types.js";
 import { waitUntil } from "../bot/commandBot.testHelper.js";
-import { createTextUpdate, installFakeTelegram } from "../bot/fakeTelegram.testHelper.js";
+import { createTelegramError, createTextUpdate, installFakeTelegram } from "../bot/fakeTelegram.testHelper.js";
 import type { FakeTelegram } from "../bot/fakeTelegram.testHelper.types.js";
 import { createMemoryLogger } from "../health/memoryLogger.testHelper.js";
 import type { MemoryLogger } from "../health/memoryLogger.testHelper.types.js";
 import { createAlertSender } from "./alertSender.js";
+import { ChatDeliveryError } from "./chatDeliveryError.js";
 import { createTelegramBot } from "./telegramBot.js";
 import type { TelegramBot } from "./telegramBot.types.js";
 
@@ -98,7 +100,9 @@ describe("telegram bot", () => {
         (error: unknown) => error,
       );
 
-      expect(failure).toBeInstanceOf(Error);
+      expect(failure).toBeInstanceOf(ChatDeliveryError);
+      expect((failure as ChatDeliveryError).failedChatIdList).toEqual([OWN_CHAT_ID]);
+      expect((failure as ChatDeliveryError).deliveredChatCount).toBe(1);
       expect((failure as Error).message).toBe(
         `Failed to send to 1 of 2 chats: chat ${OWN_CHAT_ID}: request to https://api.telegram.org/bot***/sendMessage failed`,
       );
@@ -194,6 +198,70 @@ describe("telegram bot", () => {
 
       expect(fake.countCalls("getUpdates")).toBe(0);
       expect(memoryLogger.recordList.filter((record) => record.level >= ERROR_LEVEL)).toEqual([]);
+    }, 10_000);
+
+    it("stops the relaunched polling when the stop comes while the webhook is removed during a relaunch", async () => {
+      startBot();
+      await waitForPolling();
+      fake.failNext("getUpdates", createTelegramError(409, "Conflict"));
+      await waitUntil({ isReady: () => fake.countCalls("deleteWebhook") === 1, description: "first webhook removal" });
+
+      const release = fake.holdNext("deleteWebhook");
+
+      await waitUntil({
+        isReady: () => fake.countCalls("deleteWebhook") === 2,
+        description: "relaunch removes webhook",
+      });
+      await bot.stop();
+      release();
+      await new Promise<void>((resolve) => setTimeout(resolve, 200));
+
+      const pollCountAfterStop = fake.countCalls("getUpdates");
+      const sentCountAfterStop = fake.getSentMessageList().length;
+
+      fake.enqueueUpdate(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/gaps" }, 2));
+      await new Promise<void>((resolve) => setTimeout(resolve, 200));
+
+      expect(fake.countCalls("getUpdates")).toBe(pollCountAfterStop);
+      expect(fake.getSentMessageList().length).toBe(sentCountAfterStop);
+    }, 10_000);
+
+    it("keeps a single polling loop after a command handler throws", async () => {
+      const throwingCommandBot: CommandBot = {
+        startHandler: () => Promise.resolve(),
+        callbackQueryHandler: () => Promise.resolve(),
+        commandConfigList: [
+          {
+            command: "status",
+            description: "Short state",
+            handler: () => Promise.reject(new Error("handler broke")),
+          },
+          {
+            command: "gaps",
+            description: "Coins with gaps",
+            handler: async (context) => {
+              await context.reply("gaps reply");
+            },
+          },
+        ],
+      };
+
+      bot.start(throwingCommandBot);
+      await waitForPolling();
+      fake.enqueueUpdate(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/status" }, 1));
+      await waitUntil({
+        isReady: () => memoryLogger.recordList.some((record) => record.level === ERROR_LEVEL),
+        description: "the handler failure is logged",
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 400));
+
+      expect(fake.countCalls("deleteWebhook")).toBe(1);
+
+      fake.enqueueUpdate(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/gaps" }, 2));
+      await waitUntil({ isReady: () => fake.getSentMessageList().length >= 1, description: "reply is sent" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 200));
+
+      expect(fake.getSentMessageList().map((message) => message.text)).toEqual(["gaps reply"]);
     }, 10_000);
 
     it("does not relaunch polling after the stop even when a failure had scheduled a relaunch", async () => {

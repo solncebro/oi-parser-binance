@@ -1,0 +1,11 @@
+{
+  "source": {
+    "capturedAt": "2026-12-01T15:33:16.861Z",
+    "note": "Captured live with the real key; bot id, username, first_name and active_usernames replaced, key masked"
+  },
+  "statusCode": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": "{\"ok\":true,\"result\":{\"id\":222,\"is_bot\":true,\"first_name\":\"Fixture Bot\",\"username\":\"fixture_bot\",\"active_usernames\":[\"fixture_bot\"],\"can_join_groups\":true,\"can_read_all_group_messages\":false,\"supports_inline_queries\":false,\"needs_inline_query_location\":false,\"supports_guest_queries\":false,\"can_connect_to_business\":false,\"has_main_web_app\":false,\"has_topics_enabled\":false,\"has_topic_sidebar\":false,\"allows_users_to_create_topics\":false,\"can_manage_bots\":false,\"supports_join_request_queries\":false}}"
+}

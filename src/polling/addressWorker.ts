@@ -10,11 +10,18 @@ const MAX_LAG_INTERVAL_COUNT = MAX_CATCH_UP_SEND_COUNT - 1;
 const STOP_WAIT_MS = 5000;
 const SCHEDULE_RECHECK_MS = 5000;
 const MAX_SWEEP_LATE_MS = 5000;
+const CLOCK_BACKWARD_TOLERANCE_MS = 1000;
 
 enum SchedulePreparationEnum {
   Ready = "ready",
   NoSymbols = "noSymbols",
   Unavailable = "unavailable",
+}
+
+enum SweepRequestResultEnum {
+  Answered = "answered",
+  NotSent = "notSent",
+  Retryable = "retryable",
 }
 
 function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
@@ -26,13 +33,18 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
   let nextSendAt = 0;
   let stepTimer: NodeJS.Timeout | null = null;
   let sweepTimer: NodeJS.Timeout | null = null;
+  let pauseTimer: NodeJS.Timeout | null = null;
   let pendingSymbolList: string[] = [];
   let pendingSymbolSet = new Set<string>();
   const sweepInFlightSymbolSet = new Set<string>();
+  const retriedSymbolSet = new Set<string>();
   let openSweepStartList: number[] = [];
   let sweepOffsetList: number[] = [];
   let scheduledSymbolCount = 0;
   let lastTargetAt = 0;
+  let nextTargetAt: number | null = null;
+  let budgetMinuteStart = 0;
+  let budgetSentCount = 0;
   let isInFallback = false;
   let fallbackDetail = "";
 
@@ -54,7 +66,7 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
     if (!isRetryAllowed) {
       logger.warn(
         { symbol, httpStatus: response.httpStatus, errorCode: response.errorCode },
-        "Open interest request rejected with an unexpected code, the next sweep asks again",
+        "Open interest request rejected with an unexpected code, a sweep retries it once",
       );
 
       return;
@@ -99,10 +111,42 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
     }
   }
 
+  function registerBudgetSend(): number {
+    const minuteStart = getMinuteStart(Date.now());
+
+    if (minuteStart !== budgetMinuteStart) {
+      budgetMinuteStart = minuteStart;
+      budgetSentCount = 0;
+    }
+
+    budgetSentCount += 1;
+
+    return minuteStart;
+  }
+
+  function revokeBudgetSend(minuteStart: number): void {
+    if (minuteStart === budgetMinuteStart && budgetSentCount > 0) {
+      budgetSentCount -= 1;
+    }
+  }
+
+  function isBudgetExhausted(): boolean {
+    const minuteStart = getMinuteStart(Date.now());
+
+    if (minuteStart !== budgetMinuteStart) {
+      budgetMinuteStart = minuteStart;
+      budgetSentCount = 0;
+    }
+
+    return budgetSentCount >= weightBudgetPerAddress;
+  }
+
   async function sendOpenInterestRequest(symbol: string): Promise<void> {
+    const minuteStart = registerBudgetSend();
     const response = await channel.send((client) => client.fetchOpenInterest(symbol));
 
     if (response === null) {
+      revokeBudgetSend(minuteStart);
       queue.requestRetry(symbol);
 
       return;
@@ -182,21 +226,36 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
     }
   }
 
-  async function performSweepRequest(symbol: string): Promise<boolean> {
+  async function performSweepRequest(symbol: string): Promise<SweepRequestResultEnum> {
+    const minuteStart = registerBudgetSend();
     const response = await channel.send((client) => client.fetchOpenInterest(symbol));
 
     if (response === null) {
-      return false;
+      revokeBudgetSend(minuteStart);
+
+      return SweepRequestResultEnum.NotSent;
     }
 
     handleResponse(symbol, response, false);
 
-    return true;
+    const isFailed = response.outcome === ExchangeOutcomeEnum.Failed;
+    const isRejectedUnexpectedly =
+      response.outcome === ExchangeOutcomeEnum.Rejected && response.errorCode !== INVALID_SYMBOL_ERROR_CODE;
+
+    return isFailed || isRejectedUnexpectedly ? SweepRequestResultEnum.Retryable : SweepRequestResultEnum.Answered;
+  }
+
+  function clearPauseTimer(): void {
+    if (pauseTimer !== null) {
+      clearTimeout(pauseTimer);
+      pauseTimer = null;
+    }
   }
 
   function clearSweepQueue(): void {
     pendingSymbolList = [];
     pendingSymbolSet.clear();
+    clearPauseTimer();
   }
 
   function discardSweepQueue(): void {
@@ -205,6 +264,10 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
   }
 
   function abandonSweeps(activeSweep: SweepSettings): void {
+    if (pendingSymbolList.length === 0) {
+      return;
+    }
+
     const abandonedCount = openSweepStartList.length;
 
     discardSweepQueue();
@@ -234,6 +297,62 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
     }
   }
 
+  function getHoldablePauseEnd(): number | null {
+    const pausedUntil = channel.getPausedUntil();
+
+    if (pausedUntil === null || nextTargetAt === null || pausedUntil >= nextTargetAt) {
+      return null;
+    }
+
+    return pausedUntil;
+  }
+
+  function holdOrAbandonQueue(activeSweep: SweepSettings): boolean {
+    const pausedUntil = getHoldablePauseEnd();
+
+    if (pausedUntil === null) {
+      abandonSweeps(activeSweep);
+
+      return false;
+    }
+
+    clearPauseTimer();
+    pauseTimer = setTimeout(
+      () => {
+        pauseTimer = null;
+        pumpSweepQueue(activeSweep);
+      },
+      Math.max(0, pausedUntil - Date.now()) + 1,
+    );
+
+    return true;
+  }
+
+  function returnToQueueFront(symbol: string): void {
+    if (pendingSymbolSet.has(symbol) || !queue.isTakeable(symbol)) {
+      return;
+    }
+
+    pendingSymbolList.unshift(symbol);
+    pendingSymbolSet.add(symbol);
+  }
+
+  function scheduleRetryOnce(symbol: string): void {
+    const isRetryAllowed =
+      !retriedSymbolSet.has(symbol) &&
+      queue.isTakeable(symbol) &&
+      !pendingSymbolSet.has(symbol) &&
+      openSweepStartList.length > 0;
+
+    if (!isRetryAllowed) {
+      return;
+    }
+
+    retriedSymbolSet.add(symbol);
+    pendingSymbolList.push(symbol);
+    pendingSymbolSet.add(symbol);
+  }
+
   function pumpSweepQueue(activeSweep: SweepSettings): void {
     if (!isRunning) {
       return;
@@ -243,9 +362,13 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
 
     while (pendingSymbolList.length > 0 && sweepInFlightSymbolSet.size < maxLaneCount) {
       if (!channel.isSendAllowed()) {
-        abandonSweeps(activeSweep);
+        holdOrAbandonQueue(activeSweep);
 
         return;
+      }
+
+      if (isBudgetExhausted()) {
+        break;
       }
 
       const symbol = pendingSymbolList.shift();
@@ -271,13 +394,19 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
       .catch((error: unknown) => {
         logger.error({ err: error, symbol }, "Open interest request handling failed");
 
-        return true;
+        return SweepRequestResultEnum.Answered;
       })
-      .then((isAnswered) => {
+      .then((result) => {
         sweepInFlightSymbolSet.delete(symbol);
 
-        if (!isAnswered) {
-          abandonSweeps(activeSweep);
+        if (result === SweepRequestResultEnum.Retryable) {
+          scheduleRetryOnce(symbol);
+        }
+
+        if (result === SweepRequestResultEnum.NotSent && holdOrAbandonQueue(activeSweep)) {
+          returnToQueueFront(symbol);
+
+          return;
         }
 
         pumpSweepQueue(activeSweep);
@@ -293,7 +422,9 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
   }
 
   function launchSweep(activeSweep: SweepSettings): void {
-    if (!channel.isSendAllowed()) {
+    retriedSymbolSet.clear();
+
+    if (!channel.isSendAllowed() && getHoldablePauseEnd() === null) {
       abandonSweeps(activeSweep);
       activeSweep.onSweepResult(SweepResultEnum.SkippedByPause);
 
@@ -412,6 +543,7 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
       }
 
       lastTargetAt = Date.now();
+      nextTargetAt = null;
       scheduleSweepTimer(SCHEDULE_RECHECK_MS, planNextSweep);
 
       return false;
@@ -420,6 +552,15 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
     leaveFallback(sweep);
 
     const now = Date.now();
+
+    if (lastTargetAt - now > CLOCK_BACKWARD_TOLERANCE_MS) {
+      logger.warn(
+        { backwardMs: lastTargetAt - now },
+        "Server clock moved backwards, the sweep schedule restarts from the current time",
+      );
+      lastTargetAt = now;
+    }
+
     const naturalAt = findNextSweepAt(lastTargetAt);
     const targetAt = naturalAt < now - MAX_SWEEP_LATE_MS ? findNextSweepAt(now - MAX_SWEEP_LATE_MS) : naturalAt;
 
@@ -427,6 +568,7 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
       logger.warn({ lateMs: now - naturalAt }, "Sweep start was missed by more than the allowed delay");
     }
 
+    nextTargetAt = targetAt;
     scheduleSweepTimer(targetAt - now, () => {
       lastTargetAt = targetAt;
 
@@ -474,6 +616,8 @@ function createAddressWorker(args: CreateAddressWorkerArgs): AddressWorker {
       clearTimeout(sweepTimer);
       sweepTimer = null;
     }
+
+    clearPauseTimer();
 
     if (inFlightPromiseSet.size === 0) {
       return;

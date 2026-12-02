@@ -10,7 +10,42 @@ import {
   waitUntil,
 } from "./commandBot.testHelper.js";
 import type { CommandBotHarness } from "./commandBot.testHelper.types.js";
-import { createCallbackUpdate, createTelegramError, createTextUpdate } from "./fakeTelegram.testHelper.js";
+import { WARNING_MARK } from "./botMarkup.js";
+import { expectValidLayout, readPlainText } from "./botMarkup.testHelper.js";
+import {
+  createCallbackUpdate,
+  createChatNotFoundError,
+  createMarkdownRejectedError,
+  createMessageNotModifiedError,
+  createTelegramError,
+  createTextUpdate,
+  createUnauthorizedError,
+} from "./fakeTelegram.testHelper.js";
+import { buildMenuText } from "./menuText.js";
+
+const MENU_KEYBOARD = {
+  inline_keyboard: [
+    [
+      expect.objectContaining({ text: "📋 Status", callback_data: "report:status" }) as unknown,
+      expect.objectContaining({ text: "🕳 Gaps", callback_data: "report:gaps" }) as unknown,
+    ],
+    [
+      expect.objectContaining({ text: "⏱ Lag", callback_data: "report:lag" }) as unknown,
+      expect.objectContaining({ text: "⚠️ Problems", callback_data: "report:problems" }) as unknown,
+    ],
+  ],
+};
+
+function buildReportKeyboard(report: string): Record<string, unknown[][]> {
+  return {
+    inline_keyboard: [
+      [
+        expect.objectContaining({ text: "🔄 Refresh", callback_data: `refresh:${report}` }) as unknown,
+        expect.objectContaining({ text: "☰ Menu", callback_data: "menu" }) as unknown,
+      ],
+    ],
+  };
+}
 
 describe("command bot", () => {
   let harness: CommandBotHarness;
@@ -65,7 +100,27 @@ describe("command bot", () => {
 
       expect(harness.build).toHaveBeenCalledWith(BotReportEnum.Status);
       expect(harness.fake.getSentMessageList()).toEqual([
-        { chatId: OWN_CHAT_ID, text: "reply:status", replyMarkup: undefined },
+        {
+          chatId: OWN_CHAT_ID,
+          text: "reply:status",
+          replyMarkup: buildReportKeyboard("status"),
+          parseMode: "MarkdownV2",
+        },
+      ]);
+    });
+
+    it("sends the text of the report as it is, without escaping it again", async () => {
+      harness.build.mockResolvedValueOnce("*Status*\n_ok_ \\(fine\\)");
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/status" }, 1));
+
+      expect(harness.fake.getSentMessageList()).toEqual([
+        {
+          chatId: OWN_CHAT_ID,
+          text: "*Status*\n_ok_ \\(fine\\)",
+          replyMarkup: buildReportKeyboard("status"),
+          parseMode: "MarkdownV2",
+        },
       ]);
     });
 
@@ -175,33 +230,22 @@ describe("command bot", () => {
   });
 
   describe("menu and buttons", () => {
-    const EXPECTED_KEYBOARD = {
-      inline_keyboard: [
-        [
-          expect.objectContaining({ text: "Status", callback_data: "report:status" }) as unknown,
-          expect.objectContaining({ text: "Gaps", callback_data: "report:gaps" }) as unknown,
-          expect.objectContaining({ text: "Lag", callback_data: "report:lag" }) as unknown,
-          expect.objectContaining({ text: "Problems", callback_data: "report:problems" }) as unknown,
-        ],
-      ],
-    };
-
-    it("sends the choice with four buttons on /menu", async () => {
+    it("sends the menu with four buttons in two rows on /menu", async () => {
       await harness.startAndWaitForPolling();
       await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/menu" }, 1));
 
       expect(harness.fake.getSentMessageList()).toEqual([
-        { chatId: OWN_CHAT_ID, text: "Choose a report:", replyMarkup: EXPECTED_KEYBOARD },
+        { chatId: OWN_CHAT_ID, text: buildMenuText(), replyMarkup: MENU_KEYBOARD, parseMode: "MarkdownV2" },
       ]);
       expect(harness.build).not.toHaveBeenCalled();
     });
 
-    it("sends the same choice on /start", async () => {
+    it("sends the same menu on /start", async () => {
       await harness.startAndWaitForPolling();
       await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/start" }, 1));
 
       expect(harness.fake.getSentMessageList()).toEqual([
-        { chatId: OWN_CHAT_ID, text: "Choose a report:", replyMarkup: EXPECTED_KEYBOARD },
+        { chatId: OWN_CHAT_ID, text: buildMenuText(), replyMarkup: MENU_KEYBOARD, parseMode: "MarkdownV2" },
       ]);
     });
 
@@ -212,7 +256,12 @@ describe("command bot", () => {
       expect(harness.fake.countCalls("answerCallbackQuery")).toBe(1);
       expect(harness.build).toHaveBeenCalledWith(BotReportEnum.Gaps);
       expect(harness.fake.getSentMessageList()).toEqual([
-        { chatId: OWN_CHAT_ID, text: "reply:gaps", replyMarkup: undefined },
+        {
+          chatId: OWN_CHAT_ID,
+          text: "reply:gaps",
+          replyMarkup: buildReportKeyboard("gaps"),
+          parseMode: "MarkdownV2",
+        },
       ]);
     });
 
@@ -234,6 +283,203 @@ describe("command bot", () => {
     });
   });
 
+  describe("keyboard under a report", () => {
+    it("puts Refresh and Menu in one row under the answer to every report command", async () => {
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/status" }, 1));
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/gaps" }, 2));
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/lag" }, 3));
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/problems" }, 4));
+
+      expect(harness.fake.getSentMessageList().map((message) => message.replyMarkup)).toEqual([
+        buildReportKeyboard("status"),
+        buildReportKeyboard("gaps"),
+        buildReportKeyboard("lag"),
+        buildReportKeyboard("problems"),
+      ]);
+    });
+
+    it("puts the same keyboard under the answer to a menu button", async () => {
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "report:lag" }, 1));
+
+      expect(harness.fake.getSentMessageList().map((message) => message.replyMarkup)).toEqual([
+        buildReportKeyboard("lag"),
+      ]);
+    });
+
+    it("puts the same keyboard under the message Failed", async () => {
+      await harness.startAndWaitForPolling();
+      harness.build.mockRejectedValueOnce(new Error("boom"));
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/problems" }, 1));
+
+      expect(harness.fake.getSentMessageList().map((message) => message.replyMarkup)).toEqual([
+        buildReportKeyboard("problems"),
+      ]);
+    });
+  });
+
+  describe("refresh button", () => {
+    it("edits the same message with a fresh report, keeps the keyboard and confirms with Updated", async () => {
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:lag" }, 7));
+
+      expect(harness.build).toHaveBeenCalledWith(BotReportEnum.Lag);
+      expect(harness.fake.getEditedMessageList()).toEqual([
+        {
+          chatId: OWN_CHAT_ID,
+          messageId: 7,
+          text: "reply:lag",
+          parseMode: "MarkdownV2",
+          replyMarkup: buildReportKeyboard("lag"),
+        },
+      ]);
+      expect(harness.fake.getSentMessageList()).toEqual([]);
+      expect(harness.fake.getCallbackAnswerList()).toEqual([{ text: "Updated" }]);
+    });
+
+    it("says No changes, sends nothing new and writes no warning when the message is not modified", async () => {
+      await harness.startAndWaitForPolling();
+      harness.fake.failNext("editMessageText", createMessageNotModifiedError());
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:status" }, 3));
+
+      expect(harness.fake.getCallbackAnswerList()).toEqual([{ text: "No changes" }]);
+      expect(harness.fake.getSentMessageList()).toEqual([]);
+      expect(harness.memoryLogger.recordList.filter((record) => record.level >= 40)).toEqual([]);
+      expect(
+        harness.memoryLogger.recordList.some(
+          (record) => record.level === 20 && record.msg === "Telegram message is already up to date",
+        ),
+      ).toBe(true);
+    });
+
+    it("sends the report as a new message with the keyboard and writes a warning when the edit fails otherwise", async () => {
+      await harness.startAndWaitForPolling();
+      harness.fake.failNext("editMessageText", createTelegramError(400, "Bad Request: message can't be edited"));
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:gaps" }, 4));
+
+      expect(harness.fake.getSentMessageList()).toEqual([
+        {
+          chatId: OWN_CHAT_ID,
+          text: "reply:gaps",
+          replyMarkup: buildReportKeyboard("gaps"),
+          parseMode: "MarkdownV2",
+        },
+      ]);
+      expect(harness.fake.getCallbackAnswerList()).toEqual([{ text: undefined }]);
+
+      const warningRecord = harness.memoryLogger.recordList.find(
+        (record) => record.msg === "Telegram message edit failed",
+      );
+
+      expect(warningRecord?.level).toBe(40);
+      expect(warningRecord?.errorText).toBe("400: Bad Request: message can't be edited");
+    });
+
+    it("answers Too frequent and edits nothing when the report was shown less than two seconds ago", async () => {
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/status" }, 1));
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:status" }, 2));
+
+      expect(harness.fake.getCallbackAnswerList()).toEqual([{ text: "Too frequent, try again in a moment" }]);
+      expect(harness.fake.getEditedMessageList()).toEqual([]);
+      expect(harness.fake.getSentMessageList()).toHaveLength(1);
+      expect(harness.build).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts a refresh of one report apart from the refresh of another", async () => {
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:status" }, 1));
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:gaps" }, 2));
+
+      expect(harness.fake.getEditedMessageList().map((message) => message.text)).toEqual([
+        "reply:status",
+        "reply:gaps",
+      ]);
+    });
+
+    it("edits the message to Failed with a safe text when the report cannot be built", async () => {
+      await harness.startAndWaitForPolling();
+      harness.build.mockRejectedValueOnce(new Error("boom postgres://user:secretPassword9@127.0.0.1:5432/oi"));
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:status" }, 5));
+
+      expect(harness.fake.getEditedMessageList()).toEqual([
+        {
+          chatId: OWN_CHAT_ID,
+          messageId: 5,
+          text: `${WARNING_MARK} Failed: boom postgres://\\*\\*\\*`,
+          parseMode: "MarkdownV2",
+          replyMarkup: buildReportKeyboard("status"),
+        },
+      ]);
+      expect(harness.memoryLogger.recordList.some((record) => record.msg === "Telegram command failed")).toBe(true);
+      expect(JSON.stringify(harness.memoryLogger.recordList)).not.toContain("secretPassword9");
+    });
+
+    it("still edits the message when the confirmation of the press fails", async () => {
+      await harness.startAndWaitForPolling();
+      harness.fake.failNext("answerCallbackQuery", new Error("query is too old"));
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:lag" }, 1));
+
+      expect(harness.fake.getEditedMessageList()).toHaveLength(1);
+      expect(harness.memoryLogger.recordList.some((record) => record.msg === "Telegram callback answer failed")).toBe(
+        true,
+      );
+    });
+  });
+
+  describe("menu button", () => {
+    it("sends the menu as a new message with four buttons in two rows and confirms the press", async () => {
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "menu" }, 1));
+
+      expect(harness.fake.getSentMessageList()).toEqual([
+        { chatId: OWN_CHAT_ID, text: buildMenuText(), replyMarkup: MENU_KEYBOARD, parseMode: "MarkdownV2" },
+      ]);
+      expect(harness.fake.getCallbackAnswerList()).toEqual([{ text: undefined }]);
+      expect(harness.fake.getEditedMessageList()).toEqual([]);
+      expect(harness.build).not.toHaveBeenCalled();
+    });
+
+    it("counts the press as the command /menu and still confirms the press", async () => {
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/menu" }, 1));
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "menu" }, 2));
+
+      expect(harness.fake.getSentMessageList()).toHaveLength(1);
+      expect(harness.fake.getCallbackAnswerList()).toHaveLength(1);
+    });
+  });
+
+  describe("buttons from a chat outside the list and with unknown data", () => {
+    it("ignores Refresh and Menu from a chat outside the list without any call", async () => {
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createCallbackUpdate({ chatId: FOREIGN_CHAT_ID, data: "refresh:status" }, 1));
+      await harness.deliver(createCallbackUpdate({ chatId: FOREIGN_CHAT_ID, data: "menu" }, 2));
+
+      expect(harness.build).not.toHaveBeenCalled();
+      expect(harness.fake.getEditedMessageList()).toEqual([]);
+      expect(harness.fake.getSentMessageList()).toEqual([]);
+      expect(harness.fake.getCallbackAnswerList()).toEqual([]);
+    });
+
+    it("only confirms the press when the data of the refresh button is unknown", async () => {
+      await harness.startAndWaitForPolling();
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:bogus" }, 1));
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "menu:extra" }, 2));
+      await harness.deliver(createCallbackUpdate({ chatId: OWN_CHAT_ID, data: "refresh:" }, 3));
+
+      expect(harness.fake.getCallbackAnswerList()).toEqual([
+        { text: undefined },
+        { text: undefined },
+        { text: undefined },
+      ]);
+      expect(harness.fake.getEditedMessageList()).toEqual([]);
+      expect(harness.fake.getSentMessageList()).toEqual([]);
+      expect(harness.build).not.toHaveBeenCalled();
+    });
+  });
+
   describe("errors", () => {
     it("answers Failed with a safe text when the report fails, and keeps working", async () => {
       await harness.startAndWaitForPolling();
@@ -243,7 +489,7 @@ describe("command bot", () => {
 
       const textList = harness.fake.getSentMessageList().map((message) => message.text);
 
-      expect(textList).toEqual(["Failed: boom postgres://***", "reply:gaps"]);
+      expect(textList).toEqual([`${WARNING_MARK} Failed: boom postgres://\\*\\*\\*`, "reply:gaps"]);
       expect(JSON.stringify(harness.memoryLogger.recordList)).not.toContain("secretPassword9");
     });
 
@@ -252,17 +498,72 @@ describe("command bot", () => {
       harness.build.mockRejectedValueOnce(new Error("x".repeat(500)));
       await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/status" }, 1));
 
-      expect(harness.fake.getSentMessageList()[0]?.text).toBe(`Failed: ${"x".repeat(200)}`);
+      expect(harness.fake.getSentMessageList()[0]?.text).toBe(`${WARNING_MARK} Failed: ${"x".repeat(200)}`);
+    });
+
+    it("sends the failure with the markup characters escaped, so it is a valid layout read as plain text", async () => {
+      await harness.startAndWaitForPolling();
+      harness.build.mockRejectedValueOnce(new Error("bad _a_ *b* [c] (d) e. f! g-h `i`"));
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/status" }, 1));
+
+      const [message] = harness.fake.getSentMessageList();
+      const text = message?.text ?? "";
+
+      expectValidLayout(text, { hasFreeText: true });
+      expect(message?.parseMode).toBe("MarkdownV2");
+      expect(readPlainText(text)).toBe(`${WARNING_MARK} Failed: bad _a_ *b* [c] (d) e. f! g-h \`i\``);
+    });
+
+    it("writes the failure to the log unchanged by the markup", async () => {
+      await harness.startAndWaitForPolling();
+      harness.build.mockRejectedValueOnce(new Error("boom"));
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/status" }, 1));
+
+      expect(
+        harness.memoryLogger.recordList.some(
+          (record) => record.msg === "Telegram command failed" && record.errorText === "boom",
+        ),
+      ).toBe(true);
     });
 
     it("survives a failed reply and answers the next command", async () => {
       await harness.startAndWaitForPolling();
-      harness.fake.failNext("sendMessage", createTelegramError(400, "Bad Request: chat not found"));
+      harness.fake.failNext("sendMessage", createChatNotFoundError());
       await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/status" }, 1));
       await harness.deliver(createTextUpdate({ chatId: GROUP_CHAT_ID, text: "/status" }, 2));
 
       expect(harness.memoryLogger.recordList.some((record) => record.msg === "Telegram reply failed")).toBe(true);
       expect(harness.fake.getSentMessageList().map((message) => message.chatId)).toEqual([OWN_CHAT_ID, GROUP_CHAT_ID]);
+    });
+  });
+
+  describe("guard of the library", () => {
+    it("resends the same answer as plain text once when Telegram refuses the markup", async () => {
+      const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+      harness.build.mockResolvedValueOnce("*Status* is fine\\.");
+      await harness.startAndWaitForPolling();
+      harness.fake.failNext("sendMessage", createMarkdownRejectedError());
+      await harness.deliver(createTextUpdate({ chatId: OWN_CHAT_ID, text: "/status" }, 1));
+
+      consoleErrorSpy.mockRestore();
+
+      expect(harness.fake.countCalls("sendMessage")).toBe(2);
+      expect(harness.fake.getSentMessageList()).toEqual([
+        {
+          chatId: OWN_CHAT_ID,
+          text: "*Status* is fine\\.",
+          replyMarkup: buildReportKeyboard("status"),
+          parseMode: "MarkdownV2",
+        },
+        {
+          chatId: OWN_CHAT_ID,
+          text: "Status is fine.",
+          replyMarkup: buildReportKeyboard("status"),
+          parseMode: undefined,
+        },
+      ]);
+      expect(harness.memoryLogger.recordList.some((record) => record.msg === "Telegram reply failed")).toBe(false);
     });
   });
 
@@ -276,7 +577,7 @@ describe("command bot", () => {
     }
 
     it("logs an answer of Telegram that ends polling as one error, sends no alert and brings polling back after the delay", async () => {
-      harness.fake.failNext("getUpdates", createTelegramError(401, "Unauthorized"));
+      harness.fake.failNext("getUpdates", createUnauthorizedError());
       harness.bot.start();
       await waitUntil({
         isReady: () => harness.fake.countCalls("deleteWebhook") === 2,
@@ -311,7 +612,7 @@ describe("command bot", () => {
     });
 
     it("treats a failure to set the menu as a failed start and repeats the start after the delay", async () => {
-      harness.fake.failNext("setMyCommands", createTelegramError(401, "Unauthorized"));
+      harness.fake.failNext("setMyCommands", createUnauthorizedError());
       harness.bot.start();
       await waitUntil({ isReady: () => harness.fake.countCalls("getUpdates") >= 1, description: "polling started" });
 

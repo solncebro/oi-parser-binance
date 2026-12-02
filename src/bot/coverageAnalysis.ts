@@ -13,12 +13,7 @@ import type {
 const GAP_WINDOW_MINUTE_COUNT = 60;
 const LAG_LOOKBACK_MINUTE_COUNT = 60;
 const BEHIND_LAG_MS = 5 * MINUTE_MS;
-
-function roundUpToMinute(timestampMs: number): number {
-  const minuteStartMs = getMinuteStart(timestampMs);
-
-  return minuteStartMs === timestampMs ? timestampMs : minuteStartMs + MINUTE_MS;
-}
+const FIRST_COVERED_MINUTE_OFFSET = 2;
 
 function compareBySymbol(left: string, right: string): number {
   if (left === right) {
@@ -30,7 +25,10 @@ function compareBySymbol(left: string, right: string): number {
 
 function computeCoverageWindow(args: CoverageWindowArgs): CoverageWindow {
   const endMs = getMinuteStart(args.serverTimeMs);
-  const startMs = Math.max(endMs - GAP_WINDOW_MINUTE_COUNT * MINUTE_MS, roundUpToMinute(args.startedAtMs));
+  const startMs = Math.max(
+    endMs - GAP_WINDOW_MINUTE_COUNT * MINUTE_MS,
+    getMinuteStart(args.pollingStartedAtMs) + FIRST_COVERED_MINUTE_OFFSET * MINUTE_MS,
+  );
 
   return {
     startMs,
@@ -49,10 +47,31 @@ function compareGaps(left: SymbolGap, right: SymbolGap): number {
 }
 
 function analyzeCoverage(args: AnalyzeCoverageArgs): CoverageAnalysis {
-  const entryList = Object.entries(args.minuteCountBySymbol);
-  const gapList: SymbolGap[] = [];
+  const symbolCount = args.symbolList.length;
 
-  for (const [symbol, presentMinuteCount] of entryList) {
+  if (args.expectedMinuteCount === 0) {
+    return {
+      symbolCount,
+      lastMinuteSymbolCount: args.lastMinuteSymbolCount,
+      expectedMinuteCount: 0,
+      gapSymbolCount: 0,
+      unknownSymbolCount: 0,
+      totalMissingMinuteCount: 0,
+      gapList: [],
+    };
+  }
+
+  const listedSymbolSet = new Set(args.symbolList);
+  const gapList: SymbolGap[] = [];
+  let presentSymbolCount = 0;
+
+  for (const [symbol, presentMinuteCount] of Object.entries(args.minuteCountBySymbol)) {
+    if (!listedSymbolSet.has(symbol)) {
+      continue;
+    }
+
+    presentSymbolCount += 1;
+
     const missingMinuteCount = Math.max(0, args.expectedMinuteCount - presentMinuteCount);
 
     if (missingMinuteCount > 0) {
@@ -62,11 +81,12 @@ function analyzeCoverage(args: AnalyzeCoverageArgs): CoverageAnalysis {
 
   gapList.sort(compareGaps);
 
-  const unknownSymbolCount = Math.max(0, args.symbolCount - entryList.length);
+  const unknownSymbolCount = symbolCount - presentSymbolCount;
 
   return {
-    symbolCount: args.symbolCount,
+    symbolCount,
     lastMinuteSymbolCount: args.lastMinuteSymbolCount,
+    expectedMinuteCount: args.expectedMinuteCount,
     gapSymbolCount: gapList.length + unknownSymbolCount,
     unknownSymbolCount,
     totalMissingMinuteCount:
@@ -95,10 +115,13 @@ function compareLags(left: SymbolLag, right: SymbolLag): number {
 }
 
 function analyzeLag(args: AnalyzeLagArgs): LagAnalysis | null {
-  const lagList: SymbolLag[] = Object.entries(args.lastTimeBySymbol).map(([symbol, lastTimeMs]) => ({
-    symbol,
-    lagMs: Math.max(0, args.serverTimeMs - lastTimeMs),
-  }));
+  const listedSymbolSet = new Set(args.symbolList);
+  const lagList: SymbolLag[] = Object.entries(args.lastTimeBySymbol)
+    .filter(([symbol]) => listedSymbolSet.has(symbol))
+    .map(([symbol, lastTimeMs]) => ({
+      symbol,
+      lagMs: Math.max(0, args.serverTimeMs - lastTimeMs),
+    }));
 
   if (lagList.length === 0) {
     return null;

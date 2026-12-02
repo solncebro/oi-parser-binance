@@ -298,4 +298,33 @@ describe("createAddressChannel", () => {
     expect(response?.outcome).toBe(ExchangeOutcomeEnum.Forbidden);
     expect(channel.isSendAllowed()).toBe(false);
   });
+
+  it("returns the end of an active pause and null for an expired one", async () => {
+    const client = createFakeBinanceClient();
+    client.enqueueResponse(
+      createExchangeResponse({
+        outcome: ExchangeOutcomeEnum.RateLimited,
+        httpStatus: 429,
+        retryAfterMs: 5000,
+        sentAt: START_TIME,
+        receivedAt: START_TIME,
+      }),
+    );
+    const channel = createAddressChannel({
+      client,
+      limiter: createRealLimiter(),
+      events: createRecordedChannelEvents(),
+      maxInFlightCount: 4,
+    });
+
+    expect(channel.getPausedUntil()).toBeNull();
+
+    await channel.send((fakeClient) => fakeClient.fetchOpenInterest("AAAUSDT"));
+
+    expect(channel.getPausedUntil()).toBe(START_TIME + 5000);
+
+    vi.setSystemTime(START_TIME + 5000);
+
+    expect(channel.getPausedUntil()).toBeNull();
+  });
 });

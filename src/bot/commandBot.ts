@@ -2,14 +2,24 @@ import { createAccessControl, Markup } from "@solncebro/telegram-engine";
 import type { CommandConfig, Context } from "@solncebro/telegram-engine";
 
 import { BotReportEnum } from "./bot.types.js";
+import { WARNING_MARK, escapeText, limitFreeText } from "./botMarkup.js";
 import type { CommandBot, CreateCommandBotArgs, ReportCommand } from "./commandBot.types.js";
+import { buildMenuText } from "./menuText.js";
+import { isMessageNotModifiedError } from "./messageNotModified.js";
 import { createReplyRateLimiter } from "./replyRateLimiter.js";
 import { toSafeErrorText } from "./safeErrorText.js";
 
 const REPLY_MIN_INTERVAL_MS = 2000;
 const MENU_COMMAND = "menu";
-const MENU_TEXT = "Choose a report:";
-const CALLBACK_PREFIX = "report:";
+const PARSE_MODE = "MarkdownV2";
+const REPORT_CALLBACK_PREFIX = "report:";
+const REFRESH_CALLBACK_PREFIX = "refresh:";
+const MENU_CALLBACK_DATA = "menu";
+const REFRESH_BUTTON_LABEL = "🔄 Refresh";
+const MENU_BUTTON_LABEL = "☰ Menu";
+const UPDATED_HINT = "Updated";
+const NO_CHANGES_HINT = "No changes";
+const TOO_FREQUENT_HINT = "Too frequent, try again in a moment";
 const REPORT_COMMAND_LIST: ReportCommand[] = [
   { command: "status", description: "Short state", report: BotReportEnum.Status },
   { command: "gaps", description: "Coins with gaps (last hour)", report: BotReportEnum.Gaps },
@@ -20,22 +30,26 @@ const REPORT_BY_CALLBACK_TEXT = new Map<string, BotReportEnum>(
   Object.values(BotReportEnum).map((report) => [report, report]),
 );
 const BUTTON_LABEL_BY_REPORT: Record<BotReportEnum, string> = {
-  [BotReportEnum.Status]: "Status",
-  [BotReportEnum.Gaps]: "Gaps",
-  [BotReportEnum.Lag]: "Lag",
-  [BotReportEnum.Problems]: "Problems",
+  [BotReportEnum.Status]: "📋 Status",
+  [BotReportEnum.Gaps]: "🕳 Gaps",
+  [BotReportEnum.Lag]: "⏱ Lag",
+  [BotReportEnum.Problems]: "⚠️ Problems",
 };
+const MENU_ROW_LIST: BotReportEnum[][] = [
+  [BotReportEnum.Status, BotReportEnum.Gaps],
+  [BotReportEnum.Lag, BotReportEnum.Problems],
+];
 
 function readChatId(context: Context): string {
   return String(context.chat?.id ?? "");
 }
 
-function parseCallbackReport(data: string | undefined): BotReportEnum | null {
-  if (data?.startsWith(CALLBACK_PREFIX) !== true) {
+function parseCallbackReport(data: string | undefined, prefix: string): BotReportEnum | null {
+  if (data?.startsWith(prefix) !== true) {
     return null;
   }
 
-  const reportText = data.slice(CALLBACK_PREFIX.length);
+  const reportText = data.slice(prefix.length);
 
   return REPORT_BY_CALLBACK_TEXT.get(reportText) ?? null;
 }
@@ -47,10 +61,19 @@ function readCallbackData(context: Context): string | undefined {
 }
 
 function buildMenuKeyboard(): ReturnType<typeof Markup.inlineKeyboard> {
-  return Markup.inlineKeyboard([
-    Object.values(BotReportEnum).map((report) =>
-      Markup.button.callback(BUTTON_LABEL_BY_REPORT[report], `${CALLBACK_PREFIX}${report}`),
+  return Markup.inlineKeyboard(
+    MENU_ROW_LIST.map((row) =>
+      row.map((report) => Markup.button.callback(BUTTON_LABEL_BY_REPORT[report], `${REPORT_CALLBACK_PREFIX}${report}`)),
     ),
+  );
+}
+
+function buildReportKeyboard(report: BotReportEnum): ReturnType<typeof Markup.inlineKeyboard> {
+  return Markup.inlineKeyboard([
+    [
+      Markup.button.callback(REFRESH_BUTTON_LABEL, `${REFRESH_CALLBACK_PREFIX}${report}`),
+      Markup.button.callback(MENU_BUTTON_LABEL, MENU_CALLBACK_DATA),
+    ],
   ]);
 }
 
@@ -81,27 +104,56 @@ function createCommandBot(args: CreateCommandBotArgs): CommandBot {
     return false;
   }
 
-  async function sendReply(context: Context, text: string): Promise<void> {
+  async function sendReply(
+    context: Context,
+    text: string,
+    keyboard: ReturnType<typeof Markup.inlineKeyboard>,
+  ): Promise<void> {
     try {
-      await context.reply(text);
+      await context.reply(text, { parse_mode: PARSE_MODE, reply_markup: keyboard.reply_markup });
     } catch (error) {
       logger.warn({ errorText: toSafeErrorText(error) }, "Telegram reply failed");
     }
   }
 
-  async function replyWithReport(context: Context, report: BotReportEnum): Promise<void> {
-    let text: string;
-
+  async function buildReportText(report: BotReportEnum): Promise<string> {
     try {
-      text = await reports.build(report);
+      return await reports.build(report);
     } catch (error) {
       const errorText = toSafeErrorText(error);
 
       logger.error({ report, errorText }, "Telegram command failed");
-      text = `Failed: ${errorText}`;
-    }
 
-    await sendReply(context, text);
+      return `${WARNING_MARK} ${escapeText(`Failed: ${limitFreeText(errorText)}`)}`;
+    }
+  }
+
+  async function replyWithReport(context: Context, report: BotReportEnum): Promise<void> {
+    const text = await buildReportText(report);
+
+    await sendReply(context, text, buildReportKeyboard(report));
+  }
+
+  async function replaceReportMessage(context: Context, report: BotReportEnum): Promise<string | undefined> {
+    const text = await buildReportText(report);
+    const keyboard = buildReportKeyboard(report);
+
+    try {
+      await context.editMessageText(text, { parse_mode: PARSE_MODE, reply_markup: keyboard.reply_markup });
+
+      return UPDATED_HINT;
+    } catch (error) {
+      if (isMessageNotModifiedError(error)) {
+        logger.debug({ report }, "Telegram message is already up to date");
+
+        return NO_CHANGES_HINT;
+      }
+
+      logger.warn({ errorText: toSafeErrorText(error) }, "Telegram message edit failed");
+      await sendReply(context, text, keyboard);
+
+      return undefined;
+    }
   }
 
   async function handleReportCommand(context: Context, report: BotReportEnum): Promise<void> {
@@ -112,24 +164,56 @@ function createCommandBot(args: CreateCommandBotArgs): CommandBot {
     await replyWithReport(context, report);
   }
 
+  async function sendMenu(context: Context): Promise<void> {
+    await sendReply(context, buildMenuText(), buildMenuKeyboard());
+  }
+
   async function handleMenuCommand(context: Context): Promise<void> {
     if (!isAllowedChat(context) || !isRateAllowed(context, MENU_COMMAND)) {
       return;
     }
 
-    try {
-      await context.reply(MENU_TEXT, buildMenuKeyboard());
-    } catch (error) {
-      logger.warn({ errorText: toSafeErrorText(error) }, "Telegram reply failed");
-    }
+    await sendMenu(context);
   }
 
-  async function answerCallback(context: Context): Promise<void> {
+  async function answerCallback(context: Context, hint?: string): Promise<void> {
     try {
-      await context.answerCbQuery();
+      await context.answerCbQuery(hint);
     } catch (error) {
       logger.warn({ errorText: toSafeErrorText(error) }, "Telegram callback answer failed");
     }
+  }
+
+  async function handleReportButton(context: Context, report: BotReportEnum | null): Promise<void> {
+    await answerCallback(context);
+
+    if (report === null || !isRateAllowed(context, report)) {
+      return;
+    }
+
+    await replyWithReport(context, report);
+  }
+
+  async function handleRefreshButton(context: Context, report: BotReportEnum): Promise<void> {
+    if (!isRateAllowed(context, report)) {
+      await answerCallback(context, TOO_FREQUENT_HINT);
+
+      return;
+    }
+
+    const hint = await replaceReportMessage(context, report);
+
+    await answerCallback(context, hint);
+  }
+
+  async function handleMenuButton(context: Context): Promise<void> {
+    await answerCallback(context);
+
+    if (!isRateAllowed(context, MENU_COMMAND)) {
+      return;
+    }
+
+    await sendMenu(context);
   }
 
   async function handleCallback(context: Context): Promise<void> {
@@ -137,15 +221,23 @@ function createCommandBot(args: CreateCommandBotArgs): CommandBot {
       return;
     }
 
-    await answerCallback(context);
+    const data = readCallbackData(context);
 
-    const report = parseCallbackReport(readCallbackData(context));
+    if (data === MENU_CALLBACK_DATA) {
+      await handleMenuButton(context);
 
-    if (report === null || !isRateAllowed(context, report)) {
       return;
     }
 
-    await replyWithReport(context, report);
+    const refreshReport = parseCallbackReport(data, REFRESH_CALLBACK_PREFIX);
+
+    if (refreshReport === null) {
+      await handleReportButton(context, parseCallbackReport(data, REPORT_CALLBACK_PREFIX));
+
+      return;
+    }
+
+    await handleRefreshButton(context, refreshReport);
   }
 
   function buildCommandConfigList(): CommandConfig[] {

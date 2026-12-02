@@ -8,7 +8,7 @@ function utc(day: number, hour: number, minute = 0): number {
 
 describe("coverage window", () => {
   it("spans the last whole hour before the current minute when the application started long ago", () => {
-    expect(computeCoverageWindow({ serverTimeMs: utc(29, 12, 31) + 20000, startedAtMs: utc(20, 0) })).toEqual({
+    expect(computeCoverageWindow({ serverTimeMs: utc(29, 12, 31) + 20000, pollingStartedAtMs: utc(20, 0) })).toEqual({
       startMs: utc(29, 11, 31),
       endMs: utc(29, 12, 31),
       lastMinuteStartMs: utc(29, 12, 30),
@@ -17,27 +17,29 @@ describe("coverage window", () => {
     expect(GAP_WINDOW_MINUTE_COUNT).toBe(60);
   });
 
-  it("starts at the application start rounded up to the minute when the start is inside the hour", () => {
-    expect(computeCoverageWindow({ serverTimeMs: utc(29, 12, 0) + 5000, startedAtMs: utc(29, 11, 20) + 1000 })).toEqual(
-      {
-        startMs: utc(29, 11, 21),
-        endMs: utc(29, 12, 0),
-        lastMinuteStartMs: utc(29, 11, 59),
-        expectedMinuteCount: 39,
-      },
-    );
+  it("starts at the second minute after the minute in which polling began", () => {
+    expect(
+      computeCoverageWindow({ serverTimeMs: utc(29, 12, 0) + 5000, pollingStartedAtMs: utc(29, 11, 20) + 1000 }),
+    ).toEqual({
+      startMs: utc(29, 11, 22),
+      endMs: utc(29, 12, 0),
+      lastMinuteStartMs: utc(29, 11, 59),
+      expectedMinuteCount: 38,
+    });
   });
 
-  it("does not round a start that is exactly on a minute", () => {
-    expect(computeCoverageWindow({ serverTimeMs: utc(29, 12, 0) + 5000, startedAtMs: utc(29, 11, 30) })).toMatchObject({
-      startMs: utc(29, 11, 30),
-      expectedMinuteCount: 30,
+  it("starts two minutes after a polling start that is exactly on a minute", () => {
+    expect(
+      computeCoverageWindow({ serverTimeMs: utc(29, 12, 0) + 5000, pollingStartedAtMs: utc(29, 11, 30) }),
+    ).toMatchObject({
+      startMs: utc(29, 11, 32),
+      expectedMinuteCount: 28,
     });
   });
 
   it("never expects a negative number of minutes", () => {
     expect(
-      computeCoverageWindow({ serverTimeMs: utc(29, 12, 0) + 30000, startedAtMs: utc(29, 12, 0) + 10000 }),
+      computeCoverageWindow({ serverTimeMs: utc(29, 12, 0) + 30000, pollingStartedAtMs: utc(29, 12, 0) + 10000 }),
     ).toMatchObject({
       expectedMinuteCount: 0,
     });
@@ -50,12 +52,13 @@ describe("coverage", () => {
       analyzeCoverage({
         minuteCountBySymbol: { AAAUSDT: 60, BBBUSDT: 60 },
         lastMinuteSymbolCount: 2,
-        symbolCount: 2,
+        symbolList: ["AAAUSDT", "BBBUSDT"],
         expectedMinuteCount: 60,
       }),
     ).toEqual({
       symbolCount: 2,
       lastMinuteSymbolCount: 2,
+      expectedMinuteCount: 60,
       gapSymbolCount: 0,
       unknownSymbolCount: 0,
       totalMissingMinuteCount: 0,
@@ -67,7 +70,7 @@ describe("coverage", () => {
     const analysis = analyzeCoverage({
       minuteCountBySymbol: { AAAUSDT: 60, BBBUSDT: 55, CCCUSDT: 58 },
       lastMinuteSymbolCount: 3,
-      symbolCount: 3,
+      symbolList: ["AAAUSDT", "BBBUSDT", "CCCUSDT"],
       expectedMinuteCount: 60,
     });
 
@@ -83,7 +86,7 @@ describe("coverage", () => {
     const analysis = analyzeCoverage({
       minuteCountBySymbol: { ZZZUSDT: 58, BBBUSDT: 58, AAAUSDT: 59, CCCUSDT: 55 },
       lastMinuteSymbolCount: 4,
-      symbolCount: 4,
+      symbolList: ["ZZZUSDT", "BBBUSDT", "AAAUSDT", "CCCUSDT"],
       expectedMinuteCount: 60,
     });
 
@@ -94,7 +97,7 @@ describe("coverage", () => {
     const analysis = analyzeCoverage({
       minuteCountBySymbol: { AAAUSDT: 60 },
       lastMinuteSymbolCount: 1,
-      symbolCount: 3,
+      symbolList: ["AAAUSDT", "BBBUSDT", "CCCUSDT"],
       expectedMinuteCount: 60,
     });
 
@@ -108,7 +111,7 @@ describe("coverage", () => {
     const analysis = analyzeCoverage({
       minuteCountBySymbol: { AAAUSDT: 61 },
       lastMinuteSymbolCount: 1,
-      symbolCount: 1,
+      symbolList: ["AAAUSDT"],
       expectedMinuteCount: 60,
     });
 
@@ -117,14 +120,49 @@ describe("coverage", () => {
   });
 
   it("passes the number of coins with a row in the last full minute through", () => {
+    const analysis = analyzeCoverage({
+      minuteCountBySymbol: {},
+      lastMinuteSymbolCount: 519,
+      symbolList: ["AAAUSDT", "BBBUSDT", "CCCUSDT"],
+      expectedMinuteCount: 0,
+    });
+
+    expect(analysis.lastMinuteSymbolCount).toBe(519);
+    expect(analysis.gapSymbolCount).toBe(0);
+  });
+
+  it("reports no gaps when no minute is expected yet", () => {
     expect(
       analyzeCoverage({
-        minuteCountBySymbol: {},
-        lastMinuteSymbolCount: 519,
-        symbolCount: 522,
+        minuteCountBySymbol: { AAAUSDT: 1 },
+        lastMinuteSymbolCount: 0,
+        symbolList: ["AAAUSDT", "BBBUSDT", "CCCUSDT"],
         expectedMinuteCount: 0,
-      }).lastMinuteSymbolCount,
-    ).toBe(519);
+      }),
+    ).toEqual({
+      symbolCount: 3,
+      lastMinuteSymbolCount: 0,
+      expectedMinuteCount: 0,
+      gapSymbolCount: 0,
+      unknownSymbolCount: 0,
+      totalMissingMinuteCount: 0,
+      gapList: [],
+    });
+  });
+
+  it("ignores coins that left the list", () => {
+    const analysis = analyzeCoverage({
+      minuteCountBySymbol: { AAAUSDT: 60, GONEUSDT: 10 },
+      lastMinuteSymbolCount: 1,
+      symbolList: ["AAAUSDT", "BBBUSDT"],
+      expectedMinuteCount: 60,
+    });
+
+    expect(analysis.symbolCount).toBe(2);
+    expect(analysis.gapList).toEqual([]);
+    expect(analysis.unknownSymbolCount).toBe(1);
+    expect(analysis.gapSymbolCount).toBe(1);
+    expect(analysis.totalMissingMinuteCount).toBe(60);
   });
 });
 
@@ -132,7 +170,7 @@ describe("lag", () => {
   const SERVER_TIME = utc(29, 12, 0) + 30000;
 
   it("returns null when no coin has a recent row", () => {
-    expect(analyzeLag({ lastTimeBySymbol: {}, serverTimeMs: SERVER_TIME })).toBeNull();
+    expect(analyzeLag({ lastTimeBySymbol: {}, symbolList: ["AAAUSDT"], serverTimeMs: SERVER_TIME })).toBeNull();
   });
 
   it("takes the median, the maximum and the list ordered from the largest lag", () => {
@@ -142,6 +180,7 @@ describe("lag", () => {
         BBBUSDT: SERVER_TIME - 13_000,
         CCCUSDT: SERVER_TIME - 193_000,
       },
+      symbolList: ["AAAUSDT", "BBBUSDT", "CCCUSDT"],
       serverTimeMs: SERVER_TIME,
     });
 
@@ -161,6 +200,7 @@ describe("lag", () => {
   it("averages the two middle values for an even number of coins", () => {
     const analysis = analyzeLag({
       lastTimeBySymbol: { AAAUSDT: SERVER_TIME - 10_000, BBBUSDT: SERVER_TIME - 20_000 },
+      symbolList: ["AAAUSDT", "BBBUSDT"],
       serverTimeMs: SERVER_TIME,
     });
 
@@ -168,7 +208,11 @@ describe("lag", () => {
   });
 
   it("treats a row stamped after the server time as no lag", () => {
-    const analysis = analyzeLag({ lastTimeBySymbol: { AAAUSDT: SERVER_TIME + 5000 }, serverTimeMs: SERVER_TIME });
+    const analysis = analyzeLag({
+      lastTimeBySymbol: { AAAUSDT: SERVER_TIME + 5000 },
+      symbolList: ["AAAUSDT"],
+      serverTimeMs: SERVER_TIME,
+    });
 
     expect(analysis).toMatchObject({ symbolCount: 1, medianLagMs: 0, maxLagMs: 0 });
   });
@@ -180,6 +224,7 @@ describe("lag", () => {
         BBBUSDT: SERVER_TIME - 300_001,
         CCCUSDT: SERVER_TIME - 900_000,
       },
+      symbolList: ["AAAUSDT", "BBBUSDT", "CCCUSDT"],
       serverTimeMs: SERVER_TIME,
     });
 
@@ -189,9 +234,20 @@ describe("lag", () => {
   it("orders equal lags by name", () => {
     const analysis = analyzeLag({
       lastTimeBySymbol: { ZZZUSDT: SERVER_TIME - 5000, AAAUSDT: SERVER_TIME - 5000 },
+      symbolList: ["ZZZUSDT", "AAAUSDT"],
       serverTimeMs: SERVER_TIME,
     });
 
     expect(analysis?.lagList.map((entry) => entry.symbol)).toEqual(["AAAUSDT", "ZZZUSDT"]);
+  });
+
+  it("ignores coins that left the list", () => {
+    const analysis = analyzeLag({
+      lastTimeBySymbol: { AAAUSDT: SERVER_TIME - 5000, GONEUSDT: SERVER_TIME - 900_000 },
+      symbolList: ["AAAUSDT"],
+      serverTimeMs: SERVER_TIME,
+    });
+
+    expect(analysis).toMatchObject({ symbolCount: 1, maxLagMs: 5000, behindSymbolCount: 0 });
   });
 });

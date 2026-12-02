@@ -1,0 +1,11 @@
+{
+  "source": {
+    "capturedAt": "2026-12-01T15:33:17.624Z",
+    "note": "Captured live into the first chat of TELEGRAM_CHAT_ID_LIST; bot and chat fields replaced, key masked"
+  },
+  "statusCode": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": "{\"ok\":true,\"result\":{\"message_id\":16,\"from\":{\"id\":222,\"is_bot\":true,\"first_name\":\"Fixture Bot\",\"username\":\"fixture_bot\"},\"chat\":{\"id\":111,\"first_name\":\"Owner\",\"username\":\"owner\",\"type\":\"private\"},\"date\":1796139197,\"text\":\"[oi-parser-binance] Telegram fixture probe\"}}"
+}

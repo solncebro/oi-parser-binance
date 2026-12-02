@@ -8,6 +8,7 @@ import { getMinuteStart, MINUTE_MS } from "../shared/time.js";
 import { BotReportEnum } from "./bot.types.js";
 import { createBotDatabase, createReadOnlySql } from "./botDatabase.js";
 import type { BotDatabase, ServerTimeRowRaw } from "./botDatabase.types.js";
+import { expectValidLayout, readPlainText } from "./botMarkup.testHelper.js";
 import { createBotReports } from "./botReports.js";
 import type { SettingRow } from "./botDatabase.integration.testHelper.types.js";
 import { createSnapshotRing } from "./snapshotRing.js";
@@ -15,6 +16,14 @@ import { createSnapshotRing } from "./snapshotRing.js";
 const HOUR_MS = 3_600_000;
 const APPLICATION_NAME = "oi-parser-binance-bot";
 const SAFE_SECOND_LIMIT = 50;
+
+function readLineList(text: string): string[] {
+  expectValidLayout(text);
+
+  return readPlainText(text)
+    .split("\n")
+    .filter((line) => line.length > 0);
+}
 
 describe("bot database on a real PostgreSQL", () => {
   let postgresInstance: StartedPostgres;
@@ -240,36 +249,48 @@ describe("bot database on a real PostgreSQL", () => {
 
       const memoryLogger = createMemoryLogger();
       const reports = createBotReports({
-        startedAtMs: serverNowMs - 5 * HOUR_MS,
+        appStartedAtMs: serverNowMs - 5 * HOUR_MS,
+        pollingStartedAtMs: serverNowMs - 5 * HOUR_MS,
         appVersion: "0123456789abcdef",
         sourceAddressList: ["203.0.113.10"],
         database: getDatabase(),
         snapshotRing: createSnapshotRing(),
         problemSource: { getActiveProblemList: () => [], getRecentEventList: () => [] },
-        readSymbolCount: () => 4,
+        readSymbolList: () => ["AAAUSDT", "币安人生USDT", "BBBUSDT", "CCCUSDT"],
         logger: memoryLogger.logger,
       });
 
-      expect((await reports.build(BotReportEnum.Gaps)).split("\n")).toEqual([
-        "Gaps in the last 60 min (expected 60 min per coin)",
-        "币安人生USDT  55/60  5",
-        "BBBUSDT  56/60  4",
-        "1 coin without any row",
-        "Total: 3 coins with gaps, 69 minutes missing",
-      ]);
+      const gapsText = await reports.build(BotReportEnum.Gaps);
+      const gapsLineList = readLineList(gapsText);
 
-      const lagLineList = (await reports.build(BotReportEnum.Lag)).split("\n");
+      expect(gapsLineList[0]).toBe("🟡 GAPS — last 60 min");
+      expect(gapsLineList).toContain("Coins with gaps   3 of 4");
+      expect(gapsLineList).toContain("Minutes missing   69");
+      expect(gapsLineList).toContain("No rows at all    1 coin");
 
-      expect(lagLineList[0]).toMatch(/^币安人生USDT {2}6 min( \d+ s)?$/);
-      expect(lagLineList).toHaveLength(5);
-      expect(lagLineList[3]).toMatch(/^Median \d min( \d+ s)?, 1 coin behind more than 5 min$/);
+      const gapRowList = gapsLineList.filter((line) => /\d+\/60 +\d+$/.test(line));
 
-      const statusLineList = (await reports.build(BotReportEnum.Status)).split("\n");
+      expect(gapRowList).toHaveLength(2);
+      expect(gapRowList[0]).toMatch(/^币安人生USDT +55\/60 +5$/);
+      expect(gapRowList[1]).toMatch(/^BBBUSDT +56\/60 +4$/);
 
-      expect(statusLineList[3]).toBe(
-        "Coins: 4 in list; 2 complete in the last full minute; 3 with gaps in the last hour",
-      );
-      expect(statusLineList[4]).toMatch(/^Data lag: median 1 min( \d+ s)?, max 6 min( \d+ s)?$/);
+      const lagText = await reports.build(BotReportEnum.Lag);
+      const lagLineList = readLineList(lagText);
+      const lagRowList = lagLineList.filter((line) => / \d+ min( \d+ s)?$/.test(line) && line.includes("USDT"));
+
+      expect(lagRowList).toHaveLength(3);
+      expect(lagRowList[0]).toMatch(/^币安人生USDT +6 min( \d+ s)?$/);
+      expect(lagLineList.some((line) => /^Median +\d min( \d+ s)?$/.test(line))).toBe(true);
+      expect(lagLineList).toContain("Behind > 5 min    1 of 3");
+
+      const statusText = await reports.build(BotReportEnum.Status);
+      const statusLineList = readLineList(statusText);
+
+      expect(statusLineList).toContain("In list           4");
+      expect(statusLineList).toContain("Full last minute  2");
+      expect(statusLineList).toContain("With gaps, 1 h    3 ⚠️");
+      expect(statusLineList.some((line) => /^Median +1 min( \d+ s)?$/.test(line))).toBe(true);
+      expect(statusLineList.some((line) => /^Worst +6 min( \d+ s)?$/.test(line))).toBe(true);
       expect(memoryLogger.recordList.filter((record) => record.level >= 50)).toEqual([]);
     });
   });

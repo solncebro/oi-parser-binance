@@ -43,7 +43,7 @@ describe("createProblemTracker", () => {
 
       tracker.raise(problem);
 
-      expect(sender.sendAlert.mock.calls).toEqual([[problem.alert]]);
+      expect(sender.sendAlert.mock.calls).toEqual([[problem.alert, expect.any(Function)]]);
       expect(tracker.getActiveProblemList()).toEqual([
         { key: "disk-space", title: "Low disk space", text: problem.text, sinceMs: START_TIME },
       ]);
@@ -261,6 +261,60 @@ describe("createProblemTracker", () => {
       tracker.clear("disk-space");
 
       expect(sender.sendAlert.mock.calls.map(([alert]) => alert.key)).toEqual(["resolved:disk-space"]);
+    });
+
+    it("announces the episode only when the alert is delivered", () => {
+      sender.setDeliveryDeferred(true);
+      tracker.raise(createProblem({}));
+      sender.sendAlert.mockClear();
+      tracker.clear("disk-space");
+
+      expect(sender.sendAlert).not.toHaveBeenCalled();
+      expect(tracker.getActiveProblemList()).toEqual([]);
+    });
+
+    it("sends the recovery right after the late delivery of the alert, in this order", () => {
+      sender.setDeliveryDeferred(true);
+      tracker.raise(createProblem({}));
+      vi.setSystemTime(START_TIME + 42_000);
+      tracker.clear("disk-space");
+
+      expect(sender.sendAlert.mock.calls.map(([alert]) => alert.key)).toEqual(["disk-space"]);
+
+      sender.deliverPending();
+
+      expect(sender.sendAlert.mock.calls.map(([alert]) => alert.key)).toEqual(["disk-space", "resolved:disk-space"]);
+      expect(sender.sendAlert.mock.calls[1]?.[0]).toEqual({
+        key: "resolved:disk-space",
+        text: "Resolved: Low disk space (lasted 42 s)",
+        minRepeatIntervalMs: 0,
+        isRoutine: true,
+      });
+
+      sender.deliverPending();
+
+      expect(sender.sendAlert).toHaveBeenCalledTimes(2);
+    });
+
+    it("cancels the waiting recovery when the problem is raised again and announces the new episode on delivery", () => {
+      sender.setDeliveryDeferred(true);
+      tracker.raise(createProblem({}));
+      tracker.clear("disk-space");
+      vi.setSystemTime(START_TIME + 10_000);
+      tracker.raise(createProblem({}));
+      sender.deliverPending();
+
+      expect(sender.sendAlert.mock.calls.map(([alert]) => alert.key)).toEqual(["disk-space", "disk-space"]);
+
+      vi.setSystemTime(START_TIME + 30_000);
+      tracker.clear("disk-space");
+
+      expect(sender.sendAlert.mock.calls.map(([alert]) => alert.key)).toEqual([
+        "disk-space",
+        "disk-space",
+        "resolved:disk-space",
+      ]);
+      expect(sender.sendAlert.mock.calls[2]?.[0].text).toBe("Resolved: Low disk space (lasted 20 s)");
     });
 
     it("does not carry the announced mark over to the next episode", () => {

@@ -5,18 +5,19 @@ import type { BotDatabase } from "./botDatabase.types.js";
 import type { CoverageAnalysis, LagAnalysis } from "./coverageAnalysis.types.js";
 import type { SnapshotRing } from "./snapshotRing.types.js";
 
-interface SymbolCountReader {
-  (): number;
+interface SymbolListReader {
+  (): string[];
 }
 
 interface CreateBotReportsArgs {
-  startedAtMs: number;
+  appStartedAtMs: number;
+  pollingStartedAtMs: number;
   appVersion: string;
   sourceAddressList: string[];
   database: BotDatabase;
   snapshotRing: SnapshotRing;
   problemSource: ProblemSource;
-  readSymbolCount: SymbolCountReader;
+  readSymbolList: SymbolListReader;
   logger: Logger;
 }
 
@@ -36,4 +37,4 @@ interface DatabaseView {
   databaseErrorText: string | null;
 }
 
-export type { BotReports, CreateBotReportsArgs, DatabaseView, ReadDatabaseViewArgs, SymbolCountReader };
+export type { BotReports, CreateBotReportsArgs, DatabaseView, ReadDatabaseViewArgs, SymbolListReader };

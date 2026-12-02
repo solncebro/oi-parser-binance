@@ -1,142 +1,77 @@
-# Наблюдение: журнал, минутная сводка, тревоги, восстановления, живость
+# Наблюдение: журнал, минутная сводка, живость
 
-Тексты журнала и Telegram — на английском (решение владельца). Файлы: `src/health/*`, `src/telegram/alertSender.ts`, `src/shared/logger.ts`, `src/healthcheck.ts`.
+Тема разделена на три файла:
+
+| Файл | Что в нём |
+|---|---|
+| `.claude/rules/observability.md` | Журнал, минутная сводка, отметка живости |
+| `.claude/rules/observability-alerts.md` | Тревоги, проблемы и восстановления, проверка отставания данных |
+| `.claude/rules/observability-bot.md` | Ответы бота на команды: разметка, вёрстка, что показывает каждый ответ |
+
+Тексты журнала и Telegram — на английском (решение владельца). Файлы: `src/health/*`, `src/shared/logger.ts`, `src/healthcheck.ts`.
 
 ## Журнал
 
-Библиотека `pino`: одна строка — одна запись в виде JSON. В каждой строке поля `service` и `version` (`src/shared/logger.ts:11`); версия — настройка `APP_VERSION`, в образе она равна полному идентификатору изменения (`Dockerfile:25-27`, `.github/workflows/ci.yml:78-79`). Время — в виде даты ISO (`logger.ts:10`). Уровень — настройка `LOG_LEVEL`. Поля `databaseUrl` и `botToken` замазываются, в том числе вложенные на два уровня (`:12`). Ключ бота в тексте ошибок заменяется на `bot***` (`src/telegram/telegramErrorText.ts:1-9`), строка подключения к базе — на `postgres://***` (`src/health/healthMonitor.ts:42-46`, `src/health/dataLagMonitor.ts:22-26`, `src/app/oiParserApp.ts:73-77`).
+Библиотека `pino`: одна строка — одна запись в виде JSON. В каждой строке поля `service` и `version` (`src/shared/logger.ts:11`); версия — настройка `APP_VERSION`, в образе она равна полному идентификатору изменения (`Dockerfile:25-27`, `.github/workflows/ci.yml:78-79`). Время — в виде даты ISO (`logger.ts:10`). Уровень — настройка `LOG_LEVEL`. Поля `databaseUrl` и `botToken` замазываются, в том числе вложенные на два уровня (`:12`). Ключ бота в тексте ошибок заменяется на `bot***` (`src/telegram/telegramErrorText.ts:1-9`), строка подключения к базе — на `postgres://***` (`src/health/healthMonitor.ts:44-50`, `src/health/dataLagMonitor.ts:21-27`, `src/app/oiParserApp.ts:72-78`).
 
 ## Минутная сводка
 
-Одна запись `minute summary` в минуту, содержимое — в поле `summary` (`src/health/healthMonitor.ts:175-189`, запись — `:184`). Срабатывает на границе минуты (допуск раннего срабатывания 1 с, `:35`, `:178`, `:247`); после выдачи все счётчики обнуляются (`src/health/minuteSummary.ts:98-117`, `:150`). Процентили — по ближайшему рангу (`src/health/percentile.ts:6-9`). Если данных нет, значение `null`. Наблюдатель запускается только после готовности базы и проверки адресов (`src/app/oiParserApp.ts:329`), поэтому сводок до этого момента нет.
+Одна запись `minute summary` в минуту, содержимое — в поле `summary` (`src/health/healthMonitor.ts:179-193`, запись — `:188`). Срабатывает на границе минуты (допуск раннего срабатывания 1 с, `:37`, `:182`, `:251`); после выдачи все счётчики обнуляются (`src/health/minuteSummary.ts:128-152`, `:194`). Процентили — по ближайшему рангу (`src/health/percentile.ts:6-9`). Если данных нет, значение `null`. Наблюдатель запускается только после готовности базы и проверки адресов (`src/app/oiParserApp.ts:357`), поэтому сводок до этого момента нет.
 
 | Поле | Смысл | Код |
 |---|---|---|
-| `request.count` | Все запросы к бирже за минуту, включая список монет и время | `minuteSummary.ts:46-58` |
-| `request.countByOutcome` | Число запросов по исходам: `ok`, `rateLimited`, `banned`, `forbidden`, `rejected`, `failed` | `:48`, `src/shared/oiParser.types.ts:1-8` |
-| `request.countByAddress` | Число запросов по адресам | `minuteSummary.ts:49` |
-| `request.maxUsedWeightByAddress` | Наибольший расход предела по заголовку биржи, по адресам | `minuteSummary.ts:52-57` |
-| `request.duration.medianMs`, `p95Ms` | Длительность запроса | `minuteSummary.ts:126` |
-| `request.durationMaxMs` | Наибольшая длительность одного запроса за минуту: показывает отдельные зависшие запросы (до срока `REQUEST_TIMEOUT_MS`), которых медиана и 95-й процентиль не видят | `minuteSummary.ts` |
-| `sample.newValueCount` | Замеры с новой отметкой биржи | `minuteSummary.ts:60-65` |
-| `sample.unchangedCount` | Замеры с прежней отметкой (пропущены) | `minuteSummary.ts:63-65` |
-| `sample.valueChangedWithSameTimeCount` | Значение другое, отметка та же (проверка гипотезы о значении и отметке) | `minuteSummary.ts:67-69` |
-| `sample.klineChangeCount` | Состояний клайнов выдано в накопитель, включая заполненные | `minuteSummary.ts:71` |
-| `sample.filledMinuteCount` | Минут, заполненных последним известным значением | `minuteSummary.ts:72` |
-| `sample.maxPollGapMs`, `pollGapP99Ms` | Перерыв между опросами одной монеты: наибольший и 99-й процентиль | `minuteSummary.ts:134-135` |
-| `sample.valueAge.medianMs`, `p95Ms` | Возраст значения: момент получения минус отметка биржи | `minuteSummary.ts:78-80`, `src/aggregation/minuteKlineAggregator.ts:49` |
-| `sample.minuteLateness.medianMs`, `p95Ms` | Через сколько после конца минуты замера пришло значение этой минуты (только когда позже конца) | `minuteSummary.ts:82-84`, `minuteKlineAggregator.ts:34-38` |
-| `sample.newMinuteValueAge.medianMs`, `p95Ms` | Возраст значения новой минуты: для каждой монеты, у которой в эту минуту принят первый замер новой минуты (его минута по отметке биржи отличается от минуты текущего клайна), момент получения минус отметка биржи этого замера. Показывает, насколько свежим было значение, когда мы его получили: наш опрос плюс задержка публикации на бирже; редкие обновления тихих монет на бирже сюда не входят, потому что считается только момент нашего приёма относительно отметки биржи. Первый замер монеты после запуска не считается | `minuteSummary.ts`, `minuteKlineAggregator.ts` (`newMinuteValueAgeMs`) |
-| `sample.newMinuteValueCoinCount` | Сколько монет получили значение новой минуты в эту минуту; рядом `context.symbolCount` даёт долю. Монета без нового значения в счёт не входит | то же |
-| `sweep.completedCount` | Обходов (режим `sweep`) этого процесса за минуту, прошедших до конца | `minuteSummary.ts` (`recordSweepResult`), `src/polling/addressWorker.ts` |
-| `sweep.skippedByPauseCount` | Обходов, пропущенных из-за паузы адреса (в том числе прерванных паузой) | то же |
-| `sweep.carriedOverCount` | Сумма за минуту: сколько монет ещё ждали отправки в очереди адреса в момент его следующего обхода (перенос вместо пропуска, `.claude/rules/exchange-limits.md`); ноль — каждый обход начинался с пустой очереди | `minuteSummary.ts` (`recordSweepCarriedOver`), `src/polling/addressWorker.ts` |
-| `sweep.sweepDuration.maxMs`, `p95Ms` | Длительность обхода: от его начала до момента, когда очередь адреса опустела и пришли ответы на отправленные запросы. Считается по обходам, законченным в эту минуту | `minuteSummary.ts` (`recordSweepDuration`), `src/polling/addressWorker.ts` |
-| `write.count`, `write.failureCount` | Успешных записей и сбоев за минуту | `minuteSummary.ts:94-96`, `:140-141` |
-| `write.upsertRowCount`, `write.updateOnlyRowCount` | Строки, затронутые вставкой и обновлением | `minuteSummary.ts:87-92` |
-| `write.durationMaxMs`, `durationP95Ms` | Время записи пачки | `minuteSummary.ts:144-145` |
-| `context.symbolCount` | Монет в очереди (за вычетом исключённых) | `src/app/oiParserApp.ts:319`, `src/polling/symbolQueue.ts:99-101` |
-| `context.pendingRowCount` | Состояний клайнов в накопителе на момент выдачи | `oiParserApp.ts:320` |
-| `context.activeAddressCount`, `pausedAddressList` | Адреса, которым можно слать, и адреса на паузе, по текущему состоянию защиты | `:313-326` |
+| `request.count` | Все запросы к бирже за минуту, включая список монет и время | `minuteSummary.ts:54`, `:157` |
+| `request.countByOutcome` | Число запросов по исходам: `ok`, `rateLimited`, `banned`, `forbidden`, `rejected`, `failed` | `:55`, `src/shared/oiParser.types.ts:1-8` |
+| `request.countByAddress` | Число запросов по адресам | `minuteSummary.ts:56` |
+| `request.maxUsedWeightByAddress` | Наибольший расход предела по заголовку биржи, по адресам | `minuteSummary.ts:59-64` |
+| `request.duration.medianMs`, `p95Ms` | Длительность запроса | `minuteSummary.ts:57`, `:161` |
+| `request.durationMaxMs` | Наибольшая длительность одного запроса за минуту: показывает отдельные зависшие запросы (до срока `REQUEST_TIMEOUT_MS`), которых медиана и 95-й процентиль не видят | `minuteSummary.ts:162` |
+| `sample.newValueCount` | Замеры с новой отметкой биржи | `minuteSummary.ts:68-70` |
+| `sample.unchangedCount` | Замеры с прежней отметкой (пропущены) | `minuteSummary.ts:70-72` |
+| `sample.valueChangedWithSameTimeCount` | Значение другое, отметка та же (проверка гипотезы о значении и отметке) | `minuteSummary.ts:74-76` |
+| `sample.klineChangeCount` | Состояний клайнов выдано в накопитель, включая заполненные | `minuteSummary.ts:78` |
+| `sample.filledMinuteCount` | Минут, заполненных последним известным значением | `minuteSummary.ts:79` |
+| `sample.maxPollGapMs`, `pollGapP99Ms` | Перерыв между опросами одной монеты: наибольший и 99-й процентиль | `minuteSummary.ts:81-83`, `:170-171` |
+| `sample.valueAge.medianMs`, `p95Ms` | Возраст значения: момент получения минус отметка биржи | `minuteSummary.ts:85-87`, `src/aggregation/minuteKlineAggregator.ts:49` |
+| `sample.minuteLateness.medianMs`, `p95Ms` | Через сколько после конца минуты замера пришло значение этой минуты (только когда позже конца) | `minuteSummary.ts:89-91`, `minuteKlineAggregator.ts:34-38` |
+| `sample.newMinuteValueAge.medianMs`, `p95Ms` | Возраст значения новой минуты: для каждой монеты, у которой в эту минуту принят первый замер новой минуты (его минута по отметке биржи отличается от минуты текущего клайна), момент получения минус отметка биржи этого замера. Показывает, насколько свежим было значение, когда мы его получили: наш опрос плюс задержка публикации на бирже; редкие обновления тихих монет на бирже сюда не входят, потому что считается только момент нашего приёма относительно отметки биржи. Первый замер монеты после запуска не считается | `minuteSummary.ts:93-95`, `:174`, `minuteKlineAggregator.ts:51` |
+| `sample.newMinuteValueCoinCount` | Сколько монет получили значение новой минуты в эту минуту; рядом `context.symbolCount` даёт долю. Монета без нового значения в счёт не входит | `minuteSummary.ts:175` |
+| `sweep.completedCount` | Обходов (режим `sweep`) этого процесса за минуту, прошедших до конца | `minuteSummary.ts:98-107`, `:178`, `src/health/healthMonitor.ts:309-311`, `src/polling/addressWorker.ts` |
+| `sweep.skippedByPauseCount` | Обходов, пропущенных из-за паузы адреса (в том числе прерванных паузой) | `minuteSummary.ts:104-105`, `:179` |
+| `sweep.carriedOverCount` | Сумма за минуту: сколько монет ещё ждали отправки в очереди адреса в момент его следующего обхода (перенос вместо пропуска, `.claude/rules/exchange-limits.md`); ноль — каждый обход начинался с пустой очереди | `minuteSummary.ts:109-111`, `:180`, `src/polling/addressWorker.ts` |
+| `sweep.sweepDuration.maxMs`, `p95Ms` | Длительность обхода: от его начала до момента, когда очередь адреса опустела и пришли ответы на отправленные запросы. Считается по обходам, законченным в эту минуту | `minuteSummary.ts:113-115`, `:181`, `src/polling/addressWorker.ts` |
+| `write.count`, `write.failureCount` | Успешных записей и сбоев за минуту | `minuteSummary.ts:117-118`, `:124-126` |
+| `write.upsertRowCount`, `write.updateOnlyRowCount` | Строки, затронутые вставкой и обновлением | `minuteSummary.ts:119-120` |
+| `write.durationMaxMs`, `durationP95Ms` | Время записи пачки | `minuteSummary.ts:121`, `:188-189` |
+| `context.symbolCount` | Монет в очереди (за вычетом исключённых) | `src/app/oiParserApp.ts:347`, `src/polling/symbolQueue.ts:99-101` |
+| `context.pendingRowCount` | Состояний клайнов в накопителе на момент выдачи | `oiParserApp.ts:348` |
+| `context.activeAddressCount`, `pausedAddressList` | Адреса, которым можно слать, и адреса на паузе по текущему состоянию защиты; в список паузы входят и адреса, которых нет на интерфейсах | `:342-355` |
 
 Читать сводку: `docker compose logs --no-log-prefix app | jq -c 'select(.msg == "minute summary")'` (`docs/deploy.md`, раздел 6).
 
-Прочие записи журнала: `Starting oi-parser-binance` (поля `pollMode`, `addressCount`, `weightBudgetPerAddress`; в режиме `sweep` ещё `denseWindow {startMs, endMs, sharePercent}` и `endGuardMs`; список монет в этот момент ещё не загружен, поэтому числа обходов нет), `Sweep schedule` (только режим `sweep`, один раз после первой загрузки списка монет; поля `pollMode`, `addressCount` — адреса, найденные на интерфейсах, `symbolCount`, `weightBudgetPerAddress`, `sweepsPerAddress`, `denseWindow`, `endGuardMs`, `sweepMomentList` — моменты обходов минуты строками вида `1.6A`, `unavailableDetail`), `started` (после запуска; в записи те же поля плана опроса в `pollPlan`), `address paused` (уровень warn, `:315`) и `address resumed` (`:309`), `Symbol list refreshed`, `Open interest request rejected …` (warn), `database write failed` (error, `:296`), `Database is not ready, waiting` (warn, не чаще раза в минуту, иначе debug; `oiParserApp.ts:165-184`), `database not ready at start` (`healthMonitor.ts:365-367`), `address pause save failed` (error, не чаще раза в минуту на адрес, иначе debug; `:392-394`), `fatal error` (`:431`), `alert` (warn — только тревога, прошедшая подавление повтора; у тревог с признаком `isRoutine`, в том числе у восстановления, уровень info, `src/telegram/alertSender.ts:260-262`), `alert delivered after retry` (`:173`), `Alert delivery failed` (error; `:151`, `:207`), `data lag check skipped: the latest rows could not be read` (warn, `src/health/dataLagMonitor.ts:75-78`), `data lag check failed` (error, `:103-105`).
+Прочие записи журнала: `Starting oi-parser-binance` (поля `appVersion`, `pollMode`, `addressCount`, `weightBudgetPerAddress`; в режиме `sweep` ещё `denseWindow {startMs, endMs, sharePercent}` и `endGuardMs`; список монет в этот момент ещё не загружен, поэтому числа обходов нет; `src/main.ts:89-106`), `Sweep schedule` (только режим `sweep`, один раз после первой загрузки списка монет, `src/app/oiParserApp.ts:575-577`; поля `pollMode`, `addressCount` — адреса, найденные на интерфейсах, `symbolCount`, `weightBudgetPerAddress`, `sweepsPerAddress`, `denseWindow`, `endGuardMs`, `sweepMomentList` — моменты обходов минуты строками вида `1.6A`, `unavailableDetail`; `src/polling/pollPlan.types.ts:20-30`), `started` (после запуска; в записи те же поля плана опроса в `pollPlan`; `healthMonitor.ts:482`), `address paused` (уровень warn, `:346`) и `address resumed` (info, `:340`), `Symbol list refreshed` (info, `src/app/exchangeHousekeeping.ts:54-61`), `Open interest request rejected …` (warn; три варианта текста, ниже), `database write failed` (error, `healthMonitor.ts:298`), `Database is not ready, waiting` (warn, не чаще раза в минуту, иначе debug с текстом `Database is still not ready, waiting`; `oiParserApp.ts:166-185`), `database not ready at start` (warn не чаще раза в минуту, иначе debug; `healthMonitor.ts:394-399`), `address pause save failed` (error, не чаще раза в минуту на адрес, иначе debug; `:421-426`), `fatal error` (fatal, `:477`), `alert` (warn — только тревога, прошедшая подавление повтора; у тревог с признаком `isRoutine`, в том числе у восстановления, уровень info, `src/telegram/alertSender.ts:323-325`), `alert delivered after retry` (info, `:228`), `Alert delivery failed` (error; `:206-209`, `:270`), `Alert delivery handler failed` (error, исключение в обратном вызове доставки; `:117-121`), `data lag check skipped: the latest rows could not be read` (warn, `src/health/dataLagMonitor.ts:88`), `data lag check failed` (error, `:119-121`).
+
+Записи о сбоях внутри самого приложения и о расписании обходов (поле `err` или `errorText` несёт текст ошибки):
+
+- `Open interest request rejected, symbol excluded until the next symbol list refresh` (warn): отказ с кодом −1121 по монете (`src/polling/addressWorker.ts:59-62`). `Open interest request rejected with an unexpected code, a sweep retries it once` (warn): другой отказ 4xx в режиме `sweep` (`:68-71`, вызов без права повтора — `:239`). `Open interest request rejected with an unexpected code, symbol queued for a retry` (warn): другой отказ 4xx в режиме `round` (`:77-80`, вызов с правом повтора — `:155`).
+- `Open interest sample handler failed` (error, поля `err`, `symbol`): исключение в обработчике замера (`addressWorker.ts:97`).
+- `Open interest request handling failed` (error, поля `err`, `symbol`): исключение при обработке запроса (`addressWorker.ts:161`, `:395`).
+- `Open interest sweep failed` (error, поле `err`): исключение в продолжении после запроса обхода (`addressWorker.ts:415`).
+- `Sweep schedule is unavailable, falling back to round polling` (warn, поле `detail`): работник перешёл на режим `round` (`addressWorker.ts:514`). `Sweep schedule is available again, sweep polling resumed` (info): работник вернулся к обходам (`:527`).
+- `sweep schedule unavailable, round polling is used` (warn, поле `detail`) и `sweep schedule available again, sweep polling resumed` (info): те же события в записи наблюдателя, строчными буквами в начале (`src/health/healthMonitor.ts:322`, `:334`). Работник и наблюдатель пишут по записи каждый, поэтому на одно событие приходится две записи.
+- `Server clock moved backwards, the sweep schedule restarts from the current time` (warn, поле `backwardMs`): часы ушли назад больше чем на 1 с, следующий обход ищется от текущего времени (`addressWorker.ts:13`, `:556-562`). `Sweep start was missed by more than the allowed delay` (warn, поле `lateMs`): обход опоздал больше чем на 5 с и отброшен (`:12`, `:568`).
+- `minute summary failed` (error): сбой при построении или выдаче сводки; следующая сводка назначена до этого (`healthMonitor.ts:182`, `:190-192`).
+- `heartbeat write failed` (error): отметку живости записать не удалось (`healthMonitor.ts:195-199`).
+- `exchange silence check failed` (error, `healthMonitor.ts:207`) и `disk space check failed` (error, `:237`, `:240`): исключение в проверке молчания биржи или места на диске.
+- `Telegram reply failed` (warn): ответ в чат не отправился (`src/bot/commandBot.ts:115`). `Telegram command failed` (error, поля `report`, `errorText`): ответ на команду не построился, в чат уходит `⚠️ Failed: <ошибка>` (`:125`, `:127`). `Telegram message edit failed` (warn, поле `errorText`): правка отчёта кнопкой `🔄 Refresh` не удалась по причине, кроме «сообщение не изменилось»; отчёт уходит новым сообщением (`:152-153`). `Telegram message is already up to date` (debug, поле `report`): Telegram ответил, что сообщение не изменилось (`:146-148`). `Telegram callback answer failed` (warn): ответ на нажатие кнопки не отправился (`:181-183`). `bot database query failed` (error): чтение базы для ответа бота не удалось (`src/bot/botReports.ts:52`).
+- `Shutdown step failed` (error, поля `step`, `errorText`): шаг остановки упал, остальные шаги всё равно выполняются (`src/app/oiParserApp.ts:711-713`, `src/app/shutdownSteps.ts:3-11`).
 
 ## Отметка живости
 
 - Файл по пути из `HEARTBEAT_FILE_PATH` (по умолчанию `/tmp/oi-parser-heartbeat`, `src/shared/defaults.ts:1`); содержимое — время записи в миллисекундах (`src/health/heartbeat.ts:6-19`).
-- Первая запись — сразу при запуске наблюдателя (`healthMonitor.ts:242-253`, запись — `:251`), дальше каждые 5 с (`:32`, `:199-209`). Но наблюдатель запускается не в начале запуска, а при сборке частей — после готовности базы и проверки адресов (`src/app/oiParserApp.ts:223`, `:329`, `:482`). Пока база не готова или нет ни одного годного адреса, отметки нет и проверка живости Docker падает; для выкладки это значит «приложение не поднялось», так и задумано (`docs/deploy.md`, раздел 4).
+- Первая запись — сразу при запуске наблюдателя (`healthMonitor.ts:244-255`, запись — `:253`), дальше каждые 5 с (`:34`, `:201-211`). Но наблюдатель запускается не в начале запуска, а при сборке частей — после готовности базы и проверки адресов (`src/app/oiParserApp.ts:224`, `:357`, `:514`). Пока база не готова или нет ни одного годного адреса, отметки нет и проверка живости Docker падает; для выкладки это значит «приложение не поднялось», так и задумано (`docs/deploy.md`, раздел 4).
 - Проверка живости — отдельная программа: файл отсутствует, нечитаем или старше 30 с — код 1 (`src/healthcheck.ts:4`, `:16-33`). Docker вызывает её каждые 10 с (срок 5 с, начальный период 60 с, три неудачи) (`Dockerfile:33`).
 - Файл временный `…tmp` записывается и переименовывается; в имени временного файла номер процесса и счётчик записей, поэтому параллельные записи не пересекаются (`heartbeat.ts:6-19`).
-
-## Тревоги
-
-Отправка: `createAlertSender` (`src/telegram/alertSender.ts:44-300`) получает отправку текста от бота Telegram (`sendText`, `src/telegram/telegramBot.ts:54-74`): бот в приложении один, он же отвечает на команды. Каждое сообщение начинается с `[oi-parser-binance] ` (`:14`, `:32-38`).
-
-| Ключ тревоги | Когда | Текст | Базовый промежуток |
-|---|---|---|---|
-| `started` | Запуск закончен (`healthMonitor.ts`, `announceStarted`); без восстановления | `Started: version <версия>, addresses <адреса>, symbols <число>, poll mode <режим>, …` и при отсутствующих адресах `, missing addresses <адреса>`. Режим `sweep`: `poll mode sweep, address count <число>, sweeps per address <число>, dense window <начало>-<конец> s with <доля>% of sweeps, end guard <охрана> s, sweep moments <секунда><буква адреса> …` (например `1.6A 2.8B`); режим `round`: `poll mode round, budget <запас> requests per address per minute`. Текст строит `formatPollPlanText` (`src/polling/pollPlan.ts`) | каждый запуск |
-| `fatal-no-address` | Ни одного адреса из списка нет на интерфейсах; одна тревога на событие (`src/app/oiParserApp.ts:397-400`, `:489-499`); без восстановления | `No source address from SOURCE_ADDRESS_LIST is present on the network interfaces: <список>` | каждый раз |
-| `fatal-error` | Необработанное исключение или отказ обещания; уходит перед остановкой (`healthMonitor.ts:428-433`, `src/main.ts:62-86`); без восстановления | `Fatal error: <текст ошибки без пароля>` | каждый раз |
-| `database-not-ready` | База не готова при запуске дольше 30 с (`oiParserApp.ts:165-184`, `healthMonitor.ts:358-378`) | `Database is not ready at start: <текст ошибки>. Waiting` | 1 час |
-| `exchange-silent` | Нет успешных ответов биржи дольше 30 с; проверка каждые 5 с (`healthMonitor.ts:29`, `:128-141`, `:199-209`) | `No successful exchange responses for <N> s` | 60 с |
-| `observation-gap` | 99-й процентиль перерыва между опросами за минуту выше `OBSERVATION_GAP_LIMIT_MS`; проверка на каждой сводке (`:143-167`, `:187`) | `Polling gap (99th percentile <N> s) exceeds the observation limit <N> s: kline rows are not created for affected symbols` | 10 минут (`:26`) |
-| `address:<адрес>:<причина>` | Адрес на паузе или отсутствует (`:60-84`, `:307-333`); для выключенного — ключ `address:<адрес>:banned:disabled` | `Address <адрес> paused: <причина> until <время>. <подробности>`; для выключенного — `… is banned by the exchange and disabled until restart`; для отсутствующего — `… is not present on the network interfaces and is skipped`; для восстановленной после перезапуска — в подробностях `restored after restart` | 60 с |
-| `address:<адрес>:pause-extended` | Биржа назвала срок блокировки на больше чем минуту позже прежней сообщённой границы, пока прежняя граница ещё не наступила (`src/app/pausePersistence.ts:11`, `:117-129`); без восстановления | `Address <адрес> exchange pause extended until <время>` | каждый раз |
-| `pause-save-failed:<адрес>` | Паузу не удалось сохранить в базу (`healthMonitor.ts:384-409`) | `Could not store the pause of address <адрес>: <текст ошибки>. A restart may send requests to a blocked address` | 1 час |
-| `database-write-failed` | Сбой записи; также раз в 60 с, пока запись висит (`healthMonitor.ts:292-305`, `src/database/klineFlusher.ts:46-61`) | `Database write failed: <текст ошибки без пароля>` | 60 с |
-| `buffer-overflow` | Накопитель переполнен (`healthMonitor.ts:350-356`); без восстановления | `Dropped <N> pending kline rows: the database has been unavailable for too long` | 60 с |
-| `disk-space` | Свободно меньше 20% на корне файловой системы контейнера; проверка раз в 5 минут, первая — при запуске наблюдателя (`:30`, `:33`, `:211-240`, `:252`, `src/app/oiParserApp.ts:70`) | `Disk free space is <X>% (limit 20%)` | 1 час |
-| `clock-drift` | Часы сервера расходятся с биржей больше чем на 250 мс; проверка при запуске и в каждом обслуживании, то есть раз в 5 минут (`healthMonitor.ts:31`, `:335-348`, `src/app/exchangeHousekeeping.ts:6-14`, `:102-114`) | `Server clock differs from the exchange by <N> ms (limit 250 ms)` | 1 час |
-| `sweep-schedule-unavailable` | Монет больше запаса на адрес за минуту, расписание обходов построить нельзя; работник переходит на круговой опрос (`healthMonitor.ts`, `handleSweepScheduleUnavailable`; `src/polling/addressWorker.ts`, `enterFallback`) | `Sweep polling is unavailable, falling back to round polling: <число> symbols do not fit into the budget of <запас> requests per address per minute` | 1 час |
-| `data-lag` | Отставание данных по монетам (раздел «Проверка отставания данных», `healthMonitor.ts:415-426`, текст — `:86-96`) | `Data lag: median <длительность>, <N> coins behind more than 5 min (worst: <МОНЕТА> <длительность>, …)`; без скобок, если названных монет нет | 10 минут (`:26`) |
-| `resolved:<ключ проблемы>` | Проблема из таблицы восстановлений закрыта, а её эпизод был объявлен (`src/health/problemTracker.ts:53-66`) | `Resolved: <заголовок> (lasted <длительность>)` | промежуток 0 (подавлению не подлежит), в журнале уровня info |
-
-Гипотеза: процент свободного места, который видит приложение внутри контейнера, совпадает с процентом на диске сервера. Основание: нет, догадка (файловая система контейнера лежит на диске сервера). Как проверить: после выкладки прочитать свободное место корня изнутри контейнера приложения и сравнить с `df /` на сервере (только чтение).
-
-Причины паузы адреса — `weightThreshold`, `rateLimited`, `banned`, `forbidden`, `failureBackoff`, `missingOnInterface` (`src/shared/oiParser.types.ts:10-17`).
-
-Пока база не готова, наблюдатель не запущен: проверки места на диске и молчания биржи не идут. Так решено: тревога «база не готова» сама ведёт владельца на сервер.
-
-## Проблемы и восстановления
-
-Что тревога «проблема» уходит сразу, а «восстановилось» — только после устойчивой нормы и только для объявленной проблемы, держит трекер проблем (`src/health/problemTracker.ts`). Наблюдатель создаёт его при создании (`healthMonitor.ts:118`) и пользуется им через `raiseProblem` (`:124-126`).
-
-Правила трекера:
-
-- Состояние по ключу проблемы: начало (`sinceMs`), последний текст, заголовок, срок подтверждения, ключи тревог, отправленные за эпизод, и признак «объявлена» (`src/health/problemTracker.types.ts:26-34`). Событий хранится до 50, новые первыми (`problemTracker.ts:6`, `:14-17`, `:104-106`).
-- `raise` (`problemTracker.ts:36-51`): неактивная проблема становится активной и пишет событие `raised`; затем в любом случае уходит прежняя тревога через отправителя, поэтому повторы, разрежение и подавление остаются за отправителем. Отправитель отвечает «отправлена» или «подавлена» (`AlertDecisionEnum`, `src/shared/oiParser.types.ts:10-13`, `:141`). Если хотя бы одна тревога эпизода получила ответ «отправлена», эпизод считается объявленным (`problemTracker.ts:48-50`). Повторный `raise` обновляет заголовок, текст, срок подтверждения и сбрасывает отсчёт подтверждения (`:40-46`).
-- `clear` (`:77-93`) — «условие в норме сейчас»: неактивную проблему не трогает; первый вызов начинает отсчёт, следующие его не перезапускают; когда норма держится непрерывно срок подтверждения, проблема закрывается. Время берётся из `Date.now()`, отдельного таймера нет: проверку нормы запускают места, где условие вычисляется.
-- Закрытие (`:53-75`): событие `resolved` с длительностью (от начала проблемы до закрытия, подтверждение входит) пишется всегда (`:57`). Сообщение `Resolved: <заголовок> (lasted <длительность>)` с промежутком 0 и признаком `isRoutine` уходит только для объявленного эпизода (`:59-66`): если все тревоги эпизода были подавлены, человек о проблеме не слышал, и о её окончании тоже не услышит.
-- Сброс разрежения (`:7`, `:68-74`): `resetKey` отправителя для каждого ключа тревоги эпизода вызывается, только если эпизод длился не меньше 30 минут (`RESET_AFTER_EPISODE_MS`, 1 800 000 мс). Короткие эпизоды разрежение не сбрасывают: если условие мигает, следующий эпизод подавляется как повтор, а не уходит сообщением каждый раз.
-- Если за время подтверждения снова пришёл `raise`, отсчёт сбрасывается и сообщения о восстановлении нет; новой тревоги о проблеме тоже не будет, пока её не подавит отправитель как повтор.
-- Длительность в тексте (`src/health/durationText.ts:6-23`): до минуты — секунды (`42 s`), до часа — минуты (`7 min`), дальше — часы и минуты (`2 h 5 min`); ровно целые часы — без минут (`1 h`, `2 h`, `:18-20`).
-
-Что наблюдатель считает проблемой и когда закрывает (`src/health/healthMonitor.ts`):
-
-| Проблема (ключ, заголовок) | Появляется | Закрывается | Подтверждение |
-|---|---|---|---|
-| `address:<адрес>`, `Address <адрес> paused` | пауза адреса любой причины, кроме `weightThreshold` (`:307-333`) | сообщение о возобновлении этого адреса (`:308-313`) | 0 |
-| `exchange-silent`, `Exchange silent` | тишина биржи (`:128-141`) | ответ биржи с исходом `ok` (`:274-281`) | 60 с (`:36`) |
-| `database-write-failed`, `Database writes failing` | сбой записи (`:292-305`) | успешная запись (`:287-290`); успешная запись приходит только когда была пачка строк (`src/database/klineFlusher.ts:60-82`) | 60 с (`:37`) |
-| `database-not-ready`, `Database not ready` | `handleDatabaseNotReady` (`:358-378`) | `handleDatabaseReady`, который приложение вызывает, когда база признана готовой (`:380-382`, `src/app/oiParserApp.ts:482`) | 0 |
-| `disk-space`, `Low disk space` | свободно меньше 20% (`:211-240`) | проверки (раз в 5 минут) показывают 20% и больше непрерывно 10 минут | 10 минут (`:40`) |
-| `clock-drift`, `Clock drift` | расхождение больше 250 мс (`:335-348`) | расхождение в допуске непрерывно 10 минут | 10 минут (`:41`) |
-| `observation-gap`, `Polling gap` | минутная сводка с p99 перерыва выше порога (`:143-167`) | пять подряд минутных сводок в норме; сводка без данных (`null`) не считается ни нормой, ни проблемой (`:143-157`, число сводок `:39`, счётчик `:116`) | 0 |
-| `sweep-schedule-unavailable`, `Sweep schedule unavailable` | работник не смог построить расписание обходов (`handleSweepScheduleUnavailable`) | расписание построено снова, работник вернулся к обходам (`handleSweepScheduleRestored`); проверка раз в 5 с | 0 |
-| `pause-save-failed:<адрес>`, `Address pause not stored: <адрес>` | `handlePauseSaveFailed` (`:384-409`) | `handlePauseSaved`, который вызывает хранитель пауз после успешной записи (`:411-413`, `src/app/pausePersistence.ts:49-55`, `:82`, `src/app/oiParserApp.ts:260-262`) | 0 |
-| `data-lag`, `Data lag` | вердикт проверки отставания «проблема» (`:415-426`) | вердикты «норма» непрерывно 120 с, то есть при проверке раз в минуту — третий нормальный вердикт подряд (`:38`) | 120 с |
-
-Не восстанавливаются (разовые): `started`, `buffer-overflow`, `fatal-error`, `fatal-no-address`, `address:<адрес>:pause-extended`. Пауза по причине `weightThreshold` короткая и сама по себе: трекер для неё не используется, тревога уходит прежним путём (`healthMonitor.ts:323-327`). Пауза «адрес отсутствует на интерфейсах» и «отключён до перезапуска» проблемой становится, но не закрывается: возобновления у них не бывает.
-
-Читать состояние извне: `getActiveProblemList()` возвращает `{ key, title, text, sinceMs }`, `getRecentEventList(limit)` — события `{ atMs, kind: "raised" | "resolved", key, title, durationMs }` (`healthMonitor.ts:440-446`, типы — `healthMonitor.types.ts:30-43`).
-
-Правила отправителя тревог (`src/telegram/alertSender.ts`):
-
-- Подавление повтора — по ключу. Каждая успешная отправка по ключу увеличивает промежуток в четыре раза: у базового промежутка 60 с следующие уходят не раньше чем через 1, 4, 16 минут, дальше раз в час (`:20-21`, `:24-30`, `:109-119`); у базового промежутка в час и больше промежуток не растёт. Нулевой промежуток подавления не знает (`:254`). Разрежают только успешные отправки (`:90-93`).
-- Серия по ключу сбрасывается после тишины дольше `max(2 × базовый промежуток, 2 минуты)`: новая беда после затишья сообщается сразу (`:22`, `:95-107`).
-- Ответ отправителя (`sendAlert`, `:241-279`): «отправлена» — тревога принята к отправке или без Telegram записана в журнал (`:267`, `:275`); «подавлена» — ключ ждёт повтора и текст заменён (`:251`), повтор внутри промежутка (`:257`) или внутренняя ошибка (`:277`). Решение читает трекер проблем (см. выше).
-- `resetKey(ключ)` (`:281-293`) увеличивает «поколение» ключа (`:285`), забывает серию (время последней успешной отправки, число успехов, время прихода, счётчик отправок в полёте; `:286-289`) и удаляет ожидающую повтора запись (`:292`). Запись очереди несёт поколение, при котором её поставили (`:270`, `:273`); если к моменту её отправки ключ уже сброшен, она отбрасывается без сообщения (`deliver`, `:214-218`), а отправка, которая шла во время сброса и закончилась после него, ни успех, ни повтор новой серии не открывает (`:226-238`). Новая тревога после сброса не склеивается ни с какой ожидающей записью. Повтор, который закончился уже после сброса, новую серию тоже не открывает (`:157-159`).
-- Пока отправка этого ключа ещё идёт, повтор подавляется (`:110-112`, `:272`). Подавленная запись идёт на уровне debug (`:249`, `:255`).
-- Недоставленная тревога не теряется: она остаётся в списке повторов, первые 30 попыток идут раз в минуту, дальше раз в 10 минут (`:16-18`, `:40-42`, `:132-190`). Пока она ждёт, новый текст того же ключа заменяет старый, а не отправляется отдельно (`:247-252`). К доставленной с опозданием больше минуты дописывается время возникновения: `(raised at <время>)` (`:19`, `:32-38`). После восстановления Telegram ожидавшие тревоги доходят с задержкой до 10 минут (принято).
-- Срок одной отправки — 15 с (`:15`, `:55-68`).
-- Отправки идут одной цепочкой, по одной (`:49`, `:273`); каждый чат из `TELEGRAM_CHAT_ID_LIST` получает сообщение отдельно, сбой одного не мешает другим (`src/telegram/telegramBot.ts:61-73`).
-- Без `TELEGRAM_BOT_TOKEN` тревоги только пишутся в журнал; при создании отправителя выдаётся предупреждение (`:51-53`, `:264-268`).
-- Отправка не зависит от опроса Telegram: тревога уходит через отправителя бота и до запуска опроса, и после остановки опроса (`src/telegram/telegramBot.ts:54-74`, `:178-186`). Опрос запускает и останавливает только приложение (`src/app/oiParserApp.ts`), отправитель тревог его не трогает. Настоящая отправка вживую не проверена: нет ключа бота.
-- Ошибки бота идут в журнал уровнем error, тревог о них нет: `Telegram bot polling failed, a background relaunch will be scheduled` (опрос оборвался, например Telegram ответил отказом в доступе; `src/telegram/telegramBot.ts:37-43`) и `Telegram bot start attempt failed, retrying in <N> s` (сбой подготовки к запуску; `src/telegram/resilientStarter.ts:24-30`). Запуск повторяется через 60 с (`src/telegram/telegramBot.ts:12`). Текст ошибки идёт без ключа бота.
-
-## Проверка отставания данных
-
-`src/health/dataLagMonitor.ts`: раз в минуту сверяет, насколько свежи последние строки минутной таблицы по каждой монете, и сообщает вердикт наблюдателю (`handleDataLag`).
-
-- Расписание: таймер с перепланированием в начале прохода, не держит процесс, снимается `stop()` (`:96-123`). Первые 10 минут после запуска приложения проверка ничего не читает (`:12`, `:82-85`); время работы считает приложение от начала запуска (`src/app/oiParserApp.ts:427-440`).
-- Чтение (`src/health/dataLagQuery.ts:41-54`): отдельное соединение с одним подключением и сроком запроса 15 с, закрывается при остановке (`:12-17`, `:56-58`, `src/app/oiParserApp.ts:590-596`). Два запроса: время сервера базы и последнее время строки по монетам за последние 10 минут по часам базы. Отставание считается по часам базы, а не сервера приложения.
-- Ошибка чтения — запись `warn` и пропуск прохода: ни проблемы, ни восстановления (`dataLagMonitor.ts:72-80`). Исключение в проверке пишется как `error` и не останавливает следующие проходы (`:101-106`).
-- Отставание монеты = время сервера базы минус время последней строки (не меньше 0); монета без строки за 10 минут — 10 минут; монет в сравнении — столько, сколько их в очереди приложения (`:28-64`, `:13`, `src/app/oiParserApp.ts:434`). Названы поимённо только монеты со строками: у монеты без строк имени в вердикте нет.
-- Проблема, если медиана отставания больше 2 минут или число монет с отставанием больше 5 минут превышает `max(3, 2% от числа монет)` (`:14-17`, `:60-61`). В вердикте также до 5 худших монет по строкам (`:57-59`).
-- Восстановление — через общий трекер: 120 с непрерывной нормы (`healthMonitor.ts:38`).
-- Чтение запроса проверено на настоящей базе в одноразовом контейнере (`src/health/dataLagQuery.integration.test.ts`).
 
 ## Что приёмка берёт из сводки
 

@@ -138,6 +138,7 @@ interface AddressChannelEvents {
 interface AddressChannel {
   readonly sourceAddress: string;
   isSendAllowed(): boolean;
+  getPausedUntil(): number | null;
   send<Value>(request: ExchangeRequest<Value>): Promise<ExchangeResponse<Value> | null>;
 }
 
@@ -148,8 +149,12 @@ interface Alert {
   isRoutine?: boolean;
 }
 
+interface AlertDeliveredHandler {
+  (): void;
+}
+
 interface AlertSender {
-  sendAlert(alert: Alert): AlertDecisionEnum;
+  sendAlert(alert: Alert, onDelivered?: AlertDeliveredHandler): AlertDecisionEnum;
   resetKey(key: string): void;
 }
 
@@ -159,6 +164,7 @@ export type {
   AddressChannelEvents,
   AddressStateChange,
   Alert,
+  AlertDeliveredHandler,
   AlertSender,
   BinancePublicClient,
   ExchangeRequest,

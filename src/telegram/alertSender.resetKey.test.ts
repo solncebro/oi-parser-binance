@@ -94,7 +94,7 @@ describe("alert sender key reset", () => {
     }).not.toThrow();
   });
 
-  it("drops an undelivered alert of the key that waits for a retry", async () => {
+  it("retries an undelivered alert of the key that waits for a retry", async () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
     const sender = createAlertSender({ logger, transport });
@@ -106,7 +106,25 @@ describe("alert sender key reset", () => {
     await vi.advanceTimersByTimeAsync(5 * MINUTE_MS);
     await sender.drain();
 
-    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(sendText).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an undelivered alert of the key after the reset and delivers it late with the raised time", async () => {
+    const { logger } = createMemoryLogger();
+    const { transport, sendText } = createFakeTransport();
+    const sender = createAlertSender({ logger, transport });
+    const raisedAtText = new Date(1_795_850_000_000).toISOString();
+
+    sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
+    sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
+    sender.sendAlert({ key: "a", text: "stale", minRepeatIntervalMs: 0 });
+    await sender.drain();
+    sender.resetKey("a");
+    await vi.advanceTimersByTimeAsync(5 * MINUTE_MS);
+    await sender.drain();
+
+    expect(sendText).toHaveBeenCalledTimes(3);
+    expect(sendText).toHaveBeenLastCalledWith(`[oi-parser-binance] stale (raised at ${raisedAtText})`);
   });
 
   it("does not interrupt a send that is already running", async () => {

@@ -1,9 +1,12 @@
 import { MINUTE_MS } from "../shared/time.js";
 import { BotReportEnum } from "./bot.types.js";
-import { buildGapsText, buildLagText, buildProblemsText, buildStatusText } from "./botText.js";
 import type { BotReports, CreateBotReportsArgs, DatabaseView, ReadDatabaseViewArgs } from "./botReports.types.js";
 import { analyzeCoverage, analyzeLag, computeCoverageWindow, LAG_LOOKBACK_MINUTE_COUNT } from "./coverageAnalysis.js";
+import { buildGapsText } from "./gapsText.js";
+import { buildLagText } from "./lagText.js";
+import { buildProblemsText } from "./problemsText.js";
 import { toSafeErrorText } from "./safeErrorText.js";
+import { buildStatusText } from "./statusText.js";
 
 const STATUS_SNAPSHOT_COUNT = 10;
 const EVENT_LIMIT = 10;
@@ -14,7 +17,8 @@ function createBotReports(args: CreateBotReportsArgs): BotReports {
   async function readDatabaseView(viewArgs: ReadDatabaseViewArgs): Promise<DatabaseView> {
     try {
       const serverTimeMs = await database.readServerTimeMs();
-      const window = computeCoverageWindow({ serverTimeMs, startedAtMs: args.startedAtMs });
+      const symbolList = args.readSymbolList();
+      const window = computeCoverageWindow({ serverTimeMs, pollingStartedAtMs: args.pollingStartedAtMs });
       let coverage = null;
       let lag = null;
 
@@ -28,7 +32,7 @@ function createBotReports(args: CreateBotReportsArgs): BotReports {
         coverage = analyzeCoverage({
           minuteCountBySymbol: rows.minuteCountBySymbol,
           lastMinuteSymbolCount: rows.lastMinuteSymbolCount,
-          symbolCount: args.readSymbolCount(),
+          symbolList,
           expectedMinuteCount: window.expectedMinuteCount,
         });
       }
@@ -38,7 +42,7 @@ function createBotReports(args: CreateBotReportsArgs): BotReports {
           serverTimeMs - LAG_LOOKBACK_MINUTE_COUNT * MINUTE_MS,
         );
 
-        lag = analyzeLag({ lastTimeBySymbol, serverTimeMs });
+        lag = analyzeLag({ lastTimeBySymbol, symbolList, serverTimeMs });
       }
 
       return { coverage, lag, expectedMinuteCount: window.expectedMinuteCount, databaseErrorText: null };
@@ -58,11 +62,11 @@ function createBotReports(args: CreateBotReportsArgs): BotReports {
     return buildStatusText({
       nowMs,
       appVersion: args.appVersion,
-      uptimeMs: nowMs - args.startedAtMs,
+      uptimeMs: nowMs - args.appStartedAtMs,
       sourceAddressList: args.sourceAddressList,
       snapshotList: args.snapshotRing.getRecentList(STATUS_SNAPSHOT_COUNT),
-      symbolCount: args.readSymbolCount(),
-      activeProblemCount: args.problemSource.getActiveProblemList().length,
+      symbolCount: args.readSymbolList().length,
+      activeProblemList: args.problemSource.getActiveProblemList(),
       coverage: view.coverage,
       lag: view.lag,
       databaseErrorText: view.databaseErrorText,
@@ -73,6 +77,7 @@ function createBotReports(args: CreateBotReportsArgs): BotReports {
     const view = await readDatabaseView({ isCoverageNeeded: true, isLagNeeded: false });
 
     return buildGapsText({
+      nowMs: Date.now(),
       expectedMinuteCount: view.expectedMinuteCount,
       coverage: view.coverage,
       databaseErrorText: view.databaseErrorText,
@@ -82,12 +87,13 @@ function createBotReports(args: CreateBotReportsArgs): BotReports {
   async function buildLag(): Promise<string> {
     const view = await readDatabaseView({ isCoverageNeeded: false, isLagNeeded: true });
 
-    return buildLagText({ lag: view.lag, databaseErrorText: view.databaseErrorText });
+    return buildLagText({ nowMs: Date.now(), lag: view.lag, databaseErrorText: view.databaseErrorText });
   }
 
   function buildProblems(): Promise<string> {
     return Promise.resolve(
       buildProblemsText({
+        nowMs: Date.now(),
         activeProblemList: args.problemSource.getActiveProblemList(),
         eventList: args.problemSource.getRecentEventList(EVENT_LIMIT),
       }),

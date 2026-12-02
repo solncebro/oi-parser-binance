@@ -78,6 +78,8 @@ interface HealthMonitor {
   handlePauseSaveFailed(sourceAddress: string, error: unknown): void;
   handlePauseSaved(sourceAddress: string): void;
   handleDataLag(verdict: DataLagVerdict): void;
+  handleDataLagCheckFailed(error: unknown): void;
+  handleDataLagCheckSucceeded(): void;
   handleFatalError(error: unknown): void;
   announceStarted(announcement: StartAnnouncement): void;
   getActiveProblemList(): ActiveProblem[];

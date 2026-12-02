@@ -29,9 +29,9 @@ describe("loadConfig defaults", () => {
     expect(loadConfig(createEnvironment())).toEqual({
       databaseUrl: DATABASE_URL_VALUE,
       sourceAddressList: ["127.0.0.1"],
-      weightBudgetPerAddress: 2100,
+      weightBudgetPerAddress: 2200,
       weightPauseThreshold: 2250,
-      requestTimeoutMs: 10000,
+      requestTimeoutMs: 4000,
       symbolRefreshIntervalMs: 300000,
       observationGapLimitMs: 30000,
       pollMode: "sweep",
@@ -221,19 +221,28 @@ describe("loadConfig WEIGHT_PAUSE_THRESHOLD", () => {
   });
 
   it("rejects a value equal to the budget", () => {
-    expect(getErrorMessage(createEnvironment({ WEIGHT_PAUSE_THRESHOLD: "2100" }))).toContain("WEIGHT_PAUSE_THRESHOLD");
+    expect(
+      getErrorMessage(createEnvironment({ WEIGHT_BUDGET_PER_ADDRESS: "2100", WEIGHT_PAUSE_THRESHOLD: "2100" })),
+    ).toContain("WEIGHT_PAUSE_THRESHOLD");
   });
 
   it("rejects a value below the budget", () => {
-    expect(getErrorMessage(createEnvironment({ WEIGHT_PAUSE_THRESHOLD: "2000" }))).toContain("WEIGHT_PAUSE_THRESHOLD");
+    expect(
+      getErrorMessage(createEnvironment({ WEIGHT_BUDGET_PER_ADDRESS: "2100", WEIGHT_PAUSE_THRESHOLD: "2000" })),
+    ).toContain("WEIGHT_PAUSE_THRESHOLD");
   });
 
   it("rejects a value 49 above the budget", () => {
-    expect(getErrorMessage(createEnvironment({ WEIGHT_PAUSE_THRESHOLD: "2149" }))).toContain("WEIGHT_PAUSE_THRESHOLD");
+    expect(
+      getErrorMessage(createEnvironment({ WEIGHT_BUDGET_PER_ADDRESS: "2100", WEIGHT_PAUSE_THRESHOLD: "2149" })),
+    ).toContain("WEIGHT_PAUSE_THRESHOLD");
   });
 
   it("accepts a value 50 above the budget", () => {
-    expect(loadConfig(createEnvironment({ WEIGHT_PAUSE_THRESHOLD: "2150" })).weightPauseThreshold).toBe(2150);
+    expect(
+      loadConfig(createEnvironment({ WEIGHT_BUDGET_PER_ADDRESS: "2100", WEIGHT_PAUSE_THRESHOLD: "2150" }))
+        .weightPauseThreshold,
+    ).toBe(2150);
   });
 
   it("compares against a custom budget", () => {

@@ -69,8 +69,9 @@ function createRecoveryHarness(args: RecoveryHarnessArgs): RecoveryHarness {
   const monitor = createHealthMonitor({
     summary,
     alertSender: args.alertSender ?? {
-      sendAlert: (alert) => {
+      sendAlert: (alert, onDelivered) => {
         alertList.push(alert);
+        onDelivered?.();
 
         return AlertDecisionEnum.Sent;
       },

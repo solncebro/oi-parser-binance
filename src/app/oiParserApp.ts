@@ -10,7 +10,6 @@ import type { BotDatabase } from "../bot/botDatabase.types.js";
 import { createBotReports } from "../bot/botReports.js";
 import { createCommandBot } from "../bot/commandBot.js";
 import { createSnapshotRing } from "../bot/snapshotRing.js";
-import type { ProblemSource } from "../bot/bot.types.js";
 import { createKlineFlusher } from "../database/klineFlusher.js";
 import { createKlineWriter } from "../database/klineWriter.js";
 import { createDataLagMonitor } from "../health/dataLagMonitor.js";
@@ -49,6 +48,7 @@ import type {
   CreateOiParserAppArgs,
   DatabaseReadyState,
   OiParserApp,
+  StartCommandBotArgs,
 } from "./oiParserApp.types.js";
 import { createPausePersistence } from "./pausePersistence.js";
 import { ReportedStartError } from "./reportedStartError.js";
@@ -427,22 +427,24 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
     await waitForAlertDrain(sender);
   }
 
-  function startCommandBot(assembled: AssembledParts, problemSource: ProblemSource): void {
+  function startCommandBot(botArgs: StartCommandBotArgs): void {
     if (telegramBot === null || config.telegram === null) {
       return;
     }
 
+    const { assembled } = botArgs;
     const activeDatabase = (dependencies.createBotDatabase ?? createBotDatabase)({ databaseUrl: config.databaseUrl });
     const activeCommandBot = createCommandBot({
       chatIdList: config.telegram.chatIdList,
       reports: createBotReports({
-        startedAtMs: Date.now(),
+        appStartedAtMs: botArgs.appStartedAtMs,
+        pollingStartedAtMs: botArgs.pollingStartedAtMs,
         appVersion: config.appVersion,
         sourceAddressList: config.sourceAddressList,
         database: activeDatabase,
         snapshotRing,
-        problemSource,
-        readSymbolCount: () => assembled.queue.getSize(),
+        problemSource: botArgs.problemSource,
+        readSymbolList: () => assembled.queue.getTakeableSymbolList(),
         logger,
       }),
       logger,
@@ -459,7 +461,7 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
     dataLagQuery = activeQuery;
     dataLagMonitor = createDataLagMonitor({
       readLatestRowTimeList: () => activeQuery.readLatestRowTimeList(),
-      getSymbolCount: () => assembled.queue.getSize(),
+      getSymbolList: () => assembled.queue.getTakeableSymbolList(),
       getUptimeMs: () => Date.now() - startedAtMs,
       healthMonitor: activeHealthMonitor,
       logger,
@@ -471,6 +473,8 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
     if (stopPromise !== null) {
       throw new Error("The application is already stopped");
     }
+
+    const appStartedAtMs = Date.now();
 
     telegramBot = config.telegram === null ? null : createTelegramBot({ telegram: config.telegram, logger });
 
@@ -551,6 +555,8 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
       return false;
     }
 
+    const pollingStartedAtMs = Date.now();
+
     for (const worker of assembled.workerList) {
       worker.start();
     }
@@ -577,7 +583,12 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
       symbolCount: assembled.queue.getSize(),
       pollPlan,
     });
-    startCommandBot(assembled, activeHealthMonitor);
+    startCommandBot({
+      assembled,
+      problemSource: activeHealthMonitor,
+      appStartedAtMs,
+      pollingStartedAtMs,
+    });
     startDataLagMonitor(assembled, activeHealthMonitor);
 
     return true;
@@ -625,20 +636,6 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
         },
       },
       {
-        label: "telegram bot",
-        run: async () => {
-          await telegramBot?.stop();
-          await botDatabase?.close();
-        },
-      },
-      {
-        label: "data lag monitor",
-        run: async () => {
-          dataLagMonitor?.stop();
-          await dataLagQuery?.close();
-        },
-      },
-      {
         label: "pending start",
         run: async () => {
           await startPromise?.catch(() => undefined);
@@ -672,6 +669,20 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
         label: "kline flusher",
         run: async () => {
           await parts?.flusher.stop();
+        },
+      },
+      {
+        label: "telegram bot",
+        run: async () => {
+          await telegramBot?.stop();
+          await botDatabase?.close();
+        },
+      },
+      {
+        label: "data lag monitor",
+        run: async () => {
+          dataLagMonitor?.stop();
+          await dataLagQuery?.close();
         },
       },
       {

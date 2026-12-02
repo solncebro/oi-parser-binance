@@ -1,7 +1,12 @@
-import { AlertDecisionEnum } from "../shared/oiParser.types.js";
 import { formatDuration } from "./durationText.js";
 import type { ActiveProblem, ProblemEvent } from "./healthMonitor.types.js";
-import type { CreateProblemTrackerArgs, Problem, ProblemState, ProblemTracker } from "./problemTracker.types.js";
+import type {
+  CreateProblemTrackerArgs,
+  ParkedResolved,
+  Problem,
+  ProblemState,
+  ProblemTracker,
+} from "./problemTracker.types.js";
 
 const MAX_EVENT_COUNT = 50;
 const RESET_AFTER_EPISODE_MS = 1_800_000;
@@ -9,6 +14,7 @@ const RESET_AFTER_EPISODE_MS = 1_800_000;
 function createProblemTracker(args: CreateProblemTrackerArgs): ProblemTracker {
   const { alertSender } = args;
   const stateByKey = new Map<string, ProblemState>();
+  const parkedResolvedByKey = new Map<string, ParkedResolved>();
   const eventList: ProblemEvent[] = [];
 
   function recordEvent(event: ProblemEvent): void {
@@ -33,7 +39,37 @@ function createProblemTracker(args: CreateProblemTrackerArgs): ProblemTracker {
     return state;
   }
 
+  function sendResolved(key: string, parkedResolved: ParkedResolved): void {
+    alertSender.sendAlert({
+      key: `resolved:${key}`,
+      text: `Resolved: ${parkedResolved.title} (lasted ${formatDuration(parkedResolved.durationMs)})`,
+      minRepeatIntervalMs: 0,
+      isRoutine: true,
+    });
+  }
+
+  function handleDelivered(key: string): void {
+    const state = stateByKey.get(key);
+
+    if (state !== undefined) {
+      state.isAnnounced = true;
+
+      return;
+    }
+
+    const parkedResolved = parkedResolvedByKey.get(key);
+
+    if (parkedResolved === undefined) {
+      return;
+    }
+
+    parkedResolvedByKey.delete(key);
+    sendResolved(key, parkedResolved);
+  }
+
   function raise(problem: Problem): void {
+    parkedResolvedByKey.delete(problem.key);
+
     const existingState = stateByKey.get(problem.key);
     const state = existingState ?? openProblem(problem, Date.now());
 
@@ -45,9 +81,9 @@ function createProblemTracker(args: CreateProblemTrackerArgs): ProblemTracker {
       state.alertKeySet.add(problem.alert.key);
     }
 
-    if (alertSender.sendAlert(problem.alert) === AlertDecisionEnum.Sent) {
-      state.isAnnounced = true;
-    }
+    alertSender.sendAlert(problem.alert, () => {
+      handleDelivered(problem.key);
+    });
   }
 
   function closeProblem(key: string, state: ProblemState, now: number): void {
@@ -57,12 +93,9 @@ function createProblemTracker(args: CreateProblemTrackerArgs): ProblemTracker {
     recordEvent({ atMs: now, kind: "resolved", key, title: state.title, durationMs });
 
     if (state.isAnnounced) {
-      alertSender.sendAlert({
-        key: `resolved:${key}`,
-        text: `Resolved: ${state.title} (lasted ${formatDuration(durationMs)})`,
-        minRepeatIntervalMs: 0,
-        isRoutine: true,
-      });
+      sendResolved(key, { title: state.title, durationMs });
+    } else {
+      parkedResolvedByKey.set(key, { title: state.title, durationMs });
     }
 
     if (durationMs < RESET_AFTER_EPISODE_MS) {

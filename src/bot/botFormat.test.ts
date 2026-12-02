@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDuration, formatUtcClock, formatUtcDateTime, pluralize } from "./botFormat.js";
+import { formatDuration, formatUtcDateTime, formatUtcDayClock, pluralize } from "./botFormat.js";
 
 describe("bot format", () => {
   it("writes durations below a minute in whole seconds", () => {
@@ -19,6 +19,17 @@ describe("bot format", () => {
     expect(formatDuration(3 * 3_600_000 + 42 * 60_000 + 40_000)).toBe("3 h 42 min");
   });
 
+  it("writes durations from a day as days and hours, dropping zero hours", () => {
+    expect(formatDuration(24 * 3_600_000)).toBe("1 d");
+    expect(formatDuration(29 * 3_600_000 + 59 * 60_000)).toBe("1 d 5 h");
+    expect(formatDuration(48 * 3_600_000)).toBe("2 d");
+    expect(formatDuration(3 * 86_400_000 + 7 * 3_600_000 + 5 * 60_000)).toBe("3 d 7 h");
+  });
+
+  it("keeps the hours format just below a day", () => {
+    expect(formatDuration(24 * 3_600_000 - 1)).toBe("23 h 59 min");
+  });
+
   it("treats a negative duration as zero", () => {
     expect(formatDuration(-5000)).toBe("0 s");
   });
@@ -27,8 +38,9 @@ describe("bot format", () => {
     expect(formatUtcDateTime(Date.UTC(2026, 10, 29, 12, 0, 59))).toBe("2026-11-29 12:00 UTC");
   });
 
-  it("writes a UTC clock time to the minute", () => {
-    expect(formatUtcClock(Date.UTC(2026, 10, 29, 7, 5, 59))).toBe("07:05");
+  it("writes a UTC month, day and clock time", () => {
+    expect(formatUtcDayClock(Date.UTC(2026, 11, 1, 15, 20, 59))).toBe("12-01 15:20");
+    expect(formatUtcDayClock(Date.UTC(2026, 0, 9, 0, 5))).toBe("01-09 00:05");
   });
 
   it("uses the singular for one", () => {

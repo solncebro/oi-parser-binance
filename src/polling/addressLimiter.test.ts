@@ -418,6 +418,65 @@ describe("createAddressLimiter pause rules", () => {
     expect(limiter.takeResumeChange(NOW + 2501)).toBeNull();
   });
 
+  it("returns the resume change from a late response that finds the pause expired", () => {
+    const limiter = createLimiter();
+    limiter.registerResponse(
+      createResponseAt(NOW, { outcome: ExchangeOutcomeEnum.RateLimited, httpStatus: 429, retryAfterMs: 1000 }),
+      NOW,
+    );
+
+    const change = limiter.registerResponse(
+      createResponseAt(NOW + 1500, { outcome: ExchangeOutcomeEnum.Ok }),
+      NOW + 1500,
+    );
+
+    expect(change).toEqual({
+      sourceAddress: "10.0.0.1",
+      reason: AddressPauseReasonEnum.RateLimited,
+      pausedUntil: null,
+      isResumed: true,
+      detail: null,
+    });
+    expect(limiter.getPausedUntil()).toBeNull();
+  });
+
+  it("returns the new pause instead of the resume when the late response starts one", () => {
+    const limiter = createLimiter();
+    const rateLimitedOverrides: Partial<ExchangeResponse<unknown>> = {
+      outcome: ExchangeOutcomeEnum.RateLimited,
+      httpStatus: 429,
+      retryAfterMs: 1000,
+    };
+    limiter.registerResponse(createResponseAt(NOW, rateLimitedOverrides), NOW);
+
+    const change = limiter.registerResponse(createResponseAt(NOW + 1500, rateLimitedOverrides), NOW + 1500);
+
+    expect(change).toMatchObject({ isResumed: false, pausedUntil: NOW + 2500 });
+  });
+
+  it("returns no resume from a late response after the address is disabled", () => {
+    const limiter = createLimiter();
+    limiter.registerResponse(createResponseAt(NOW, { outcome: ExchangeOutcomeEnum.Banned, httpStatus: 418 }), NOW);
+
+    const change = limiter.registerResponse(
+      createResponseAt(NOW + 1500, { outcome: ExchangeOutcomeEnum.Ok }),
+      NOW + 1500,
+    );
+
+    expect(change).toBeNull();
+  });
+
+  it("gives no second resume at the next send after a late response already reported it", () => {
+    const limiter = createLimiter();
+    limiter.registerResponse(
+      createResponseAt(NOW, { outcome: ExchangeOutcomeEnum.RateLimited, httpStatus: 429, retryAfterMs: 1000 }),
+      NOW,
+    );
+    limiter.registerResponse(createResponseAt(NOW + 1500, { outcome: ExchangeOutcomeEnum.Ok }), NOW + 1500);
+
+    expect(limiter.takeResumeChange(NOW + 1501)).toBeNull();
+  });
+
   it("gives no resume change when there was no pause", () => {
     const limiter = createLimiter();
 

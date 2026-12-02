@@ -1,9 +1,9 @@
 import type { Logger } from "pino";
 
-import type { Alert, AlertSender } from "../shared/oiParser.types.js";
+import type { Alert, AlertDeliveredHandler, AlertSender } from "../shared/oiParser.types.js";
 
 interface AlertTransport {
-  sendText(text: string): Promise<void>;
+  sendText(text: string, chatIdList?: string[]): Promise<void>;
 }
 
 interface CreateAlertSenderArgs {
@@ -20,6 +20,15 @@ interface PendingRetry {
   firstArrivalAt: number;
   attemptCount: number;
   lastAttemptAt: number;
+  chatIdList: string[] | null;
+  isDelivered: boolean;
+  generation: number;
+  onDelivered: AlertDeliveredHandler | null;
+}
+
+interface ChatFailure {
+  failedChatIdList: string[] | null;
+  deliveredChatCount: number;
 }
 
 interface AlertKeyState {
@@ -34,6 +43,7 @@ interface DeliverArgs {
   alert: Alert;
   firstArrivalAt: number;
   generation: number;
+  onDelivered: AlertDeliveredHandler | null;
 }
 
 interface BuildMessageTextArgs {
@@ -46,6 +56,7 @@ export type {
   AlertKeyState,
   AlertTransport,
   BuildMessageTextArgs,
+  ChatFailure,
   CreateAlertSenderArgs,
   DeliverArgs,
   DrainableAlertSender,

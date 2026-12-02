@@ -96,8 +96,71 @@ describe("alert sender decisions and key generations", () => {
     });
   });
 
+  describe("delivery handler", () => {
+    it("calls the delivery handler when the alert is delivered and not when it is only accepted", async () => {
+      const { transport } = createSlowTransport(5000);
+      const sender = createAlertSender({ logger: createMemoryLogger().logger, transport });
+      const onDelivered = vi.fn();
+
+      sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: HOUR_MS }, onDelivered);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(onDelivered).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(5000);
+      await sender.drain();
+
+      expect(onDelivered).toHaveBeenCalledTimes(1);
+    });
+
+    it("calls the latest delivery handler when the waiting text was replaced", async () => {
+      const { transport, state } = createSlowTransport(0);
+      const sender = createAlertSender({ logger: createMemoryLogger().logger, transport });
+      const firstHandler = vi.fn();
+      const secondHandler = vi.fn();
+
+      state.isDown = true;
+      sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: 0 }, firstHandler);
+      await vi.advanceTimersByTimeAsync(0);
+      await sender.drain();
+
+      expect(sender.sendAlert({ key: "a", text: "second", minRepeatIntervalMs: 0 }, secondHandler)).toBe(
+        AlertDecisionEnum.Suppressed,
+      );
+
+      state.isDown = false;
+      await vi.advanceTimersByTimeAsync(MINUTE_MS + 1000);
+      await sender.drain();
+
+      expect(firstHandler).not.toHaveBeenCalled();
+      expect(secondHandler).toHaveBeenCalledTimes(1);
+    });
+
+    it("calls the delivery handler at once when Telegram is not configured", () => {
+      const sender = createAlertSender({ transport: null, logger: createMemoryLogger().logger });
+      const onDelivered = vi.fn();
+
+      sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: HOUR_MS }, onDelivered);
+
+      expect(onDelivered).toHaveBeenCalledTimes(1);
+    });
+
+    it("queues the alert raised from the handler after the delivered one", async () => {
+      const { transport, deliveredList } = createSlowTransport(1000);
+      const sender = createAlertSender({ logger: createMemoryLogger().logger, transport });
+
+      sender.sendAlert({ key: "a", text: "first", minRepeatIntervalMs: HOUR_MS }, () => {
+        sender.sendAlert({ key: "resolved:a", text: "Resolved a", minRepeatIntervalMs: 0 });
+      });
+      await vi.advanceTimersByTimeAsync(5000);
+      await sender.drain();
+
+      expect(deliveredList).toEqual(["first", "Resolved a"]);
+    });
+  });
+
   describe("reset of a key whose alert waits in the send queue", () => {
-    it("drops the old alert and delivers the first alert of the next episode", async () => {
+    it("delivers the old alert and then the first alert of the next episode", async () => {
       const { transport, deliveredList } = createSlowTransport(5000);
       const sender = createAlertSender({ logger: createMemoryLogger().logger, transport });
 
@@ -110,10 +173,10 @@ describe("alert sender decisions and key generations", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       await sender.drain();
 
-      expect(deliveredList).toEqual(["other", "Resolved k", "episode 2"]);
+      expect(deliveredList).toEqual(["other", "episode 1", "Resolved k", "episode 2"]);
     });
 
-    it("does not deliver the old alert after the recovery when Telegram was unavailable", async () => {
+    it("delivers the old alert late with the raised time after the recovery when Telegram was unavailable", async () => {
       const { transport, deliveredList, state } = createSlowTransport(1000);
       const sender = createAlertSender({ logger: createMemoryLogger().logger, transport });
 
@@ -127,11 +190,13 @@ describe("alert sender decisions and key generations", () => {
       await vi.advanceTimersByTimeAsync(300_000);
       await sender.drain();
 
-      expect(deliveredList.some((text) => text.includes("episode 1"))).toBe(false);
+      const lateAlertText = deliveredList.find((text) => text.startsWith("episode 1"));
+
       expect(deliveredList[0]).toBe("Resolved k");
+      expect(lateAlertText).toBe(`episode 1 (raised at ${new Date(1_795_850_000_000).toISOString()})`);
     });
 
-    it("does not create a retry for a send that fails after the key was reset", async () => {
+    it("creates a retry for a send that fails after the key was reset and delivers it late", async () => {
       const { transport, deliveredList, state } = createSlowTransport(5000);
       const sender = createAlertSender({ logger: createMemoryLogger().logger, transport });
 
@@ -144,7 +209,7 @@ describe("alert sender decisions and key generations", () => {
       await vi.advanceTimersByTimeAsync(600_000);
       await sender.drain();
 
-      expect(deliveredList).toEqual([]);
+      expect(deliveredList).toEqual([`episode 1 (raised at ${new Date(1_795_850_000_000).toISOString()})`]);
     });
 
     it("keeps suppressing a repeat of the new episode while its own send is running", async () => {

@@ -16,6 +16,7 @@ const LAGGARD_LAG_MS = 5 * MINUTE_MS;
 const LAGGARD_MIN_COUNT = 3;
 const LAGGARD_SHARE = 0.02;
 const WORST_LIST_SIZE = 5;
+const READ_FAILURE_COUNT_BEFORE_PROBLEM = 5;
 const MAX_ERROR_TEXT_LENGTH = 200;
 const CONNECTION_STRING_PATTERN = /postgres(ql)?:\/\/\S+/gi;
 
@@ -37,11 +38,15 @@ function computeMedian(sortedValueList: number[]): number {
 }
 
 function evaluateDataLag(input: EvaluateDataLagInput): DataLagVerdict {
-  const { latestRowTimes, symbolCount } = input;
-  const symbolLagList: SymbolLag[] = latestRowTimes.rowList.map((row) => ({
-    symbol: row.symbol,
-    lagMs: Math.max(0, latestRowTimes.serverNowMs - row.lastTimeMs),
-  }));
+  const { latestRowTimes, symbolList } = input;
+  const symbolCount = symbolList.length;
+  const currentSymbolSet = new Set(symbolList);
+  const symbolLagList: SymbolLag[] = latestRowTimes.rowList
+    .filter((row) => currentSymbolSet.has(row.symbol))
+    .map((row) => ({
+      symbol: row.symbol,
+      lagMs: Math.max(0, latestRowTimes.serverNowMs - row.lastTimeMs),
+    }));
   const missingCount = Math.max(0, symbolCount - symbolLagList.length);
   const lagList = [
     ...symbolLagList.map((symbolLag) => symbolLag.lagMs),
@@ -64,16 +69,27 @@ function evaluateDataLag(input: EvaluateDataLagInput): DataLagVerdict {
 }
 
 function createDataLagMonitor(args: CreateDataLagMonitorArgs): DataLagMonitor {
-  const { readLatestRowTimeList, getSymbolCount, getUptimeMs, healthMonitor, logger } = args;
+  const { readLatestRowTimeList, getSymbolList, getUptimeMs, healthMonitor, logger } = args;
   const intervalMs = args.intervalMs ?? DEFAULT_INTERVAL_MS;
   let timer: NodeJS.Timeout | null = null;
   let isRunning = false;
+  let readFailureCount = 0;
 
   async function readOrSkip(): Promise<LatestRowTimes | null> {
     try {
-      return await readLatestRowTimeList();
+      const latestRowTimes = await readLatestRowTimeList();
+
+      readFailureCount = 0;
+      healthMonitor.handleDataLagCheckSucceeded();
+
+      return latestRowTimes;
     } catch (error) {
+      readFailureCount += 1;
       logger.warn({ errorText: toSafeErrorText(error) }, "data lag check skipped: the latest rows could not be read");
+
+      if (readFailureCount >= READ_FAILURE_COUNT_BEFORE_PROBLEM) {
+        healthMonitor.handleDataLagCheckFailed(error);
+      }
 
       return null;
     }
@@ -90,7 +106,7 @@ function createDataLagMonitor(args: CreateDataLagMonitorArgs): DataLagMonitor {
       return;
     }
 
-    healthMonitor.handleDataLag(evaluateDataLag({ latestRowTimes, symbolCount: getSymbolCount() }));
+    healthMonitor.handleDataLag(evaluateDataLag({ latestRowTimes, symbolList: getSymbolList() }));
   }
 
   function schedule(): void {

@@ -11,7 +11,7 @@ import type {
 import { createSnapshotRing } from "./snapshotRing.js";
 
 const SOURCE_ADDRESS = "203.0.113.10";
-const SYMBOL_COUNT = 3;
+const SYMBOL_LIST = ["AAAUSDT", "BBBUSDT", "BTCUSDT"];
 
 function createFakeProblemSource(): FakeProblemSource {
   const activeProblemList: FakeProblemSource["activeProblemList"] = [];
@@ -40,13 +40,14 @@ function createBotReportsHarness(args: CreateBotReportsHarnessArgs): BotReportsH
   const problemSource = createFakeProblemSource();
   const memoryLogger = createMemoryLogger();
   const reports = createBotReports({
-    startedAtMs: args.startedAtMs,
+    appStartedAtMs: args.appStartedAtMs,
+    pollingStartedAtMs: args.pollingStartedAtMs,
     appVersion: "0123456789abcdef",
     sourceAddressList: [SOURCE_ADDRESS],
     database,
     snapshotRing,
     problemSource,
-    readSymbolCount: () => SYMBOL_COUNT,
+    readSymbolList: () => SYMBOL_LIST,
     logger: memoryLogger.logger,
   });
 
