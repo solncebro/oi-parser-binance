@@ -8,7 +8,7 @@ import { ChatDeliveryError } from "./chatDeliveryError.js";
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 const CHAT_ID_LIST = ["1", "2"];
-const PREFIX = "[oi-parser-binance] ";
+const HEADER_PATTERN = /^\[oi-parser-binance\] \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\n/;
 
 function createChatTransport() {
   const failingChatIdSet = new Set<string>();
@@ -18,7 +18,7 @@ function createChatTransport() {
     const failedChatIdList = targetChatIdList.filter((chatId) => failingChatIdSet.has(chatId));
 
     for (const chatId of targetChatIdList.filter((targetChatId) => !failingChatIdSet.has(targetChatId))) {
-      deliveredList.push(`${chatId}: ${text.replace(PREFIX, "")}`);
+      deliveredList.push(`${chatId}: ${text.replace(HEADER_PATTERN, "")}`);
     }
 
     if (failedChatIdList.length === 0) {

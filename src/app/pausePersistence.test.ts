@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddressPauseStore, StoredAddressPause } from "../database/addressPauseStore.types.js";
 import { AddressPauseReasonEnum, AlertDecisionEnum } from "../shared/oiParser.types.js";
 import type { Alert } from "../shared/oiParser.types.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createPausePersistence } from "./pausePersistence.js";
 import type { RecordedSaveFailure, RecordingPauseStore } from "./pausePersistence.testHelper.types.js";
 import type { PausePersistence } from "./pausePersistence.types.js";
@@ -415,7 +416,7 @@ describe("pause persistence", () => {
     expect(alertList).toEqual([
       {
         key: `address:${ADDRESS_A}:pause-extended`,
-        text: `Address ${ADDRESS_A} exchange pause extended until ${new Date(NOW + 600_000).toISOString()}`,
+        text: `Address ${ADDRESS_A} exchange pause extended until ${formatUtcTimestamp(NOW + 600_000)}`,
         minRepeatIntervalMs: 0,
       },
     ]);
@@ -545,7 +546,7 @@ describe("pause persistence", () => {
     expect(alertList).toEqual([
       {
         key: `address:${ADDRESS_A}:pause-extended`,
-        text: `Address ${ADDRESS_A} exchange pause extended until ${new Date(anHourLater + 1_200_000).toISOString()}`,
+        text: `Address ${ADDRESS_A} exchange pause extended until ${formatUtcTimestamp(anHourLater + 1_200_000)}`,
         minRepeatIntervalMs: 0,
       },
     ]);

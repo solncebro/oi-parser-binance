@@ -17,7 +17,7 @@ interface DrainableAlertSender extends AlertSender {
 
 interface PendingRetry {
   text: string;
-  firstArrivalAt: number;
+  occurredAt: number;
   attemptCount: number;
   lastAttemptAt: number;
   chatIdList: string[] | null;
@@ -41,14 +41,14 @@ interface AlertKeyState {
 
 interface DeliverArgs {
   alert: Alert;
-  firstArrivalAt: number;
+  occurredAt: number;
   generation: number;
   onDelivered: AlertDeliveredHandler | null;
 }
 
 interface BuildMessageTextArgs {
   text: string;
-  firstArrivalAt: number;
+  occurredAt: number;
   sentAt: number;
 }
 

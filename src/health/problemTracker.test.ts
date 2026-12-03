@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AlertDecisionEnum } from "../shared/oiParser.types.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createProblemTracker } from "./problemTracker.js";
 import { createRecordingAlertSender } from "./problemTracker.testHelper.js";
 import type { RecordingAlertSender } from "./problemTracker.testHelper.types.js";
 import type { Problem, ProblemTracker } from "./problemTracker.types.js";
 
 const START_TIME = 1_795_850_000_000;
+const START_TEXT = formatUtcTimestamp(START_TIME);
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 const RESET_AFTER_EPISODE_MS = 30 * MINUTE_MS;
@@ -88,9 +90,10 @@ describe("createProblemTracker", () => {
         [
           {
             key: "resolved:disk-space",
-            text: "Resolved: Low disk space (lasted 42 s)",
+            text: `Resolved: Low disk space (since ${START_TEXT}, lasted 42 s)`,
             minRepeatIntervalMs: 0,
             isRoutine: true,
+            occurredAtMs: START_TIME + 42_000,
           },
         ],
       ]);
@@ -120,7 +123,9 @@ describe("createProblemTracker", () => {
       tracker.clear("disk-space");
 
       expect(sender.sendAlert).toHaveBeenCalledTimes(1);
-      expect(sender.sendAlert.mock.calls[0]?.[0].text).toBe("Resolved: Low disk space (lasted 1 min)");
+      expect(sender.sendAlert.mock.calls[0]?.[0].text).toBe(
+        `Resolved: Low disk space (since ${START_TEXT}, lasted 1 min)`,
+      );
       expect(tracker.getActiveProblemList()).toEqual([]);
     });
 
@@ -286,9 +291,10 @@ describe("createProblemTracker", () => {
       expect(sender.sendAlert.mock.calls.map(([alert]) => alert.key)).toEqual(["disk-space", "resolved:disk-space"]);
       expect(sender.sendAlert.mock.calls[1]?.[0]).toEqual({
         key: "resolved:disk-space",
-        text: "Resolved: Low disk space (lasted 42 s)",
+        text: `Resolved: Low disk space (since ${START_TEXT}, lasted 42 s)`,
         minRepeatIntervalMs: 0,
         isRoutine: true,
+        occurredAtMs: START_TIME + 42_000,
       });
 
       sender.deliverPending();
@@ -314,7 +320,9 @@ describe("createProblemTracker", () => {
         "disk-space",
         "resolved:disk-space",
       ]);
-      expect(sender.sendAlert.mock.calls[2]?.[0].text).toBe("Resolved: Low disk space (lasted 20 s)");
+      expect(sender.sendAlert.mock.calls[2]?.[0].text).toBe(
+        `Resolved: Low disk space (since ${formatUtcTimestamp(START_TIME + 10_000)}, lasted 20 s)`,
+      );
     });
 
     it("does not carry the announced mark over to the next episode", () => {
@@ -373,7 +381,9 @@ describe("createProblemTracker", () => {
       vi.setSystemTime(START_TIME + durationMs);
       tracker.clear("disk-space");
 
-      expect(sender.sendAlert.mock.calls.at(-1)?.[0].text).toBe(`Resolved: Low disk space (lasted ${expectedText})`);
+      expect(sender.sendAlert.mock.calls.at(-1)?.[0].text).toBe(
+        `Resolved: Low disk space (since ${START_TEXT}, lasted ${expectedText})`,
+      );
     });
   });
 

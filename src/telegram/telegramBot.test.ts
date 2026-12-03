@@ -17,6 +17,7 @@ const OWN_CHAT_ID = "111";
 const GROUP_CHAT_ID = "-100222";
 const CHAT_ID_LIST = [OWN_CHAT_ID, GROUP_CHAT_ID];
 const ERROR_LEVEL = 50;
+const HEADER_PATTERN = /^\[oi-parser-binance\] \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\n/;
 
 describe("telegram bot", () => {
   let fake: FakeTelegram;
@@ -69,9 +70,11 @@ describe("telegram bot", () => {
         description: "the command is handled",
       });
 
-      expect(fake.getSentMessageList().map((message) => `${message.chatId}: ${message.text}`)).toEqual([
-        `${OWN_CHAT_ID}: [oi-parser-binance] Disk is nearly full`,
-        `${GROUP_CHAT_ID}: [oi-parser-binance] Disk is nearly full`,
+      expect(
+        fake.getSentMessageList().map((message) => `${message.chatId}: ${message.text.replace(HEADER_PATTERN, "")}`),
+      ).toEqual([
+        `${OWN_CHAT_ID}: Disk is nearly full`,
+        `${GROUP_CHAT_ID}: Disk is nearly full`,
         `${OWN_CHAT_ID}: reply:status`,
       ]);
       expect(readClientOfFirstCall("sendMessage")).toBe(readClientOfFirstCall("getUpdates"));

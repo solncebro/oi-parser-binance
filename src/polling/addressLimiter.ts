@@ -45,6 +45,8 @@ function createAddressLimiter(args: CreateAddressLimiterArgs): AddressLimiter {
   let exchangePauseReason: AddressPauseReasonEnum | null = null;
   let isDisabledForever = false;
   let failureCount = 0;
+  let failureBackoffStep = 0;
+  let failureBackoffUntil: number | null = null;
 
   function createChange(
     reason: AddressPauseReasonEnum,
@@ -62,6 +64,12 @@ function createAddressLimiter(args: CreateAddressLimiterArgs): AddressLimiter {
     return response.outcome === ExchangeOutcomeEnum.Rejected && response.errorCode !== INVALID_SYMBOL_ERROR_CODE;
   }
 
+  function resetFailureSeries(): void {
+    failureCount = 0;
+    failureBackoffStep = 0;
+    failureBackoffUntil = null;
+  }
+
   function updateFailureCount(response: ExchangeResponse<unknown>): void {
     if (isFailureLike(response)) {
       failureCount += 1;
@@ -70,19 +78,23 @@ function createAddressLimiter(args: CreateAddressLimiterArgs): AddressLimiter {
     }
 
     if (response.outcome === ExchangeOutcomeEnum.Ok || response.outcome === ExchangeOutcomeEnum.Rejected) {
-      failureCount = 0;
+      resetFailureSeries();
     }
   }
 
-  function buildFailureCandidate(response: ExchangeResponse<unknown>, now: number): PauseCandidate | null {
-    if (failureCount < FAILURE_COUNT_BEFORE_BACKOFF) {
+  function isSentBeforeBackoffEnd(response: ExchangeResponse<unknown>): boolean {
+    return failureBackoffUntil !== null && response.sentAt < failureBackoffUntil;
+  }
+
+  function takeFailureCandidate(response: ExchangeResponse<unknown>, now: number): PauseCandidate | null {
+    if (failureCount < FAILURE_COUNT_BEFORE_BACKOFF || isSentBeforeBackoffEnd(response)) {
       return null;
     }
 
-    const backoffMs = Math.min(
-      FAILURE_BACKOFF_MAX_MS,
-      FAILURE_BACKOFF_START_MS * 2 ** (failureCount - FAILURE_COUNT_BEFORE_BACKOFF),
-    );
+    const backoffMs = Math.min(FAILURE_BACKOFF_MAX_MS, FAILURE_BACKOFF_START_MS * 2 ** failureBackoffStep);
+
+    failureBackoffStep += 1;
+    failureBackoffUntil = now + backoffMs;
 
     return {
       until: now + backoffMs,
@@ -126,9 +138,9 @@ function createAddressLimiter(args: CreateAddressLimiterArgs): AddressLimiter {
           detail: `${describeResponse(response)}, paused for ${String(FORBIDDEN_PAUSE_MS)} ms`,
         };
       case ExchangeOutcomeEnum.Failed:
-        return buildFailureCandidate(response, now);
+        return takeFailureCandidate(response, now);
       case ExchangeOutcomeEnum.Rejected:
-        return isFailureLike(response) ? buildFailureCandidate(response, now) : null;
+        return isFailureLike(response) ? takeFailureCandidate(response, now) : null;
       case ExchangeOutcomeEnum.Ok:
         return null;
     }

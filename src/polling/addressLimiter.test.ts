@@ -244,7 +244,12 @@ describe("createAddressLimiter failures in a row", () => {
     for (const expectedPauseMs of expectedPauseMsList) {
       limiter.takeResumeChange(now);
       limiter.registerResponse(
-        createResponseAt(now, { outcome: ExchangeOutcomeEnum.Failed, httpStatus: null, errorText: "socket" }),
+        createResponseAt(now, {
+          outcome: ExchangeOutcomeEnum.Failed,
+          httpStatus: null,
+          errorText: "socket",
+          sentAt: now,
+        }),
         now,
       );
 
@@ -274,7 +279,7 @@ describe("createAddressLimiter failures in a row", () => {
     });
     expect(changeList[FAILURES_BEFORE_THE_LAST]?.detail).toContain("20 failures");
     expect(changeList[FAILURE_COUNT_BEFORE_BACKOFF]).toBeNull();
-    expect(limiter.getPausedUntil()).toBe(NOW + 2000);
+    expect(limiter.getPausedUntil()).toBe(NOW + 1000);
   });
 
   const resettingOverridesList: Partial<ExchangeResponse<unknown>>[] = [

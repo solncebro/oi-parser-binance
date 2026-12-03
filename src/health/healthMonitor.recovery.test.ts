@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AddressPauseReasonEnum, ExchangeOutcomeEnum } from "../shared/oiParser.types.js";
 import type { AddressStateChange, RequestReport } from "../shared/oiParser.types.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createAlertSender } from "../telegram/alertSender.js";
 import { createScriptedTransport } from "../telegram/alertSender.rules.testHelper.js";
 import type { DataLagVerdict } from "./dataLagMonitor.types.js";
@@ -17,7 +18,14 @@ import { ROUND_POLL_PLAN } from "./pollPlan.testHelper.js";
 
 const START_TIME = 1_795_850_000_000;
 const ADDRESS = "10.0.0.2";
-const MESSAGE_PREFIX = "[oi-parser-binance] ";
+
+function buildHeader(timeMs: number): string {
+  return `[oi-parser-binance] ${formatUtcTimestamp(timeMs)}\n`;
+}
+
+function buildResolvedText(title: string, sinceMs: number, lastedText: string): string {
+  return `Resolved: ${title} (since ${formatUtcTimestamp(sinceMs)}, lasted ${lastedText})`;
+}
 
 function createAddressChange(overrides: Partial<AddressStateChange>): AddressStateChange {
   return {
@@ -118,13 +126,14 @@ describe("health monitor: problems and recoveries", () => {
 
       expect(listTexts()).toEqual([
         `Address ${ADDRESS} paused: rateLimited`,
-        `Resolved: Address ${ADDRESS} paused (lasted 42 s)`,
+        buildResolvedText(`Address ${ADDRESS} paused`, START_TIME, "42 s"),
       ]);
       expect(harness.alertList[1]).toEqual({
         key: `resolved:address:${ADDRESS}`,
-        text: `Resolved: Address ${ADDRESS} paused (lasted 42 s)`,
+        text: buildResolvedText(`Address ${ADDRESS} paused`, START_TIME, "42 s"),
         minRepeatIntervalMs: 0,
         isRoutine: true,
+        occurredAtMs: START_TIME + 42_000,
       });
       expect(harness.resetKeyList).toEqual([]);
       expect(harness.monitor.getActiveProblemList()).toEqual([]);
@@ -137,7 +146,7 @@ describe("health monitor: problems and recoveries", () => {
 
       expect(harness.alertList[0]).toEqual({
         key: `address:${ADDRESS}:banned`,
-        text: `Address ${ADDRESS} paused: banned until ${new Date(START_TIME + 600_000).toISOString()}`,
+        text: `Address ${ADDRESS} paused: banned until ${formatUtcTimestamp(START_TIME + 600_000)}`,
         minRepeatIntervalMs: 60_000,
       });
       expect(harness.monitor.getActiveProblemList()).toEqual([
@@ -173,7 +182,7 @@ describe("health monitor: problems and recoveries", () => {
 
       expect(listTexts()).toHaveLength(2);
       expect(listTexts()[0]).toBe(`Address ${ADDRESS} is not present on the network interfaces and is skipped`);
-      expect(listTexts()[1]).toBe(`Resolved: Address ${ADDRESS} paused (lasted 0 s)`);
+      expect(listTexts()[1]).toBe(buildResolvedText(`Address ${ADDRESS} paused`, START_TIME, "0 s"));
     });
   });
 
@@ -196,7 +205,7 @@ describe("health monitor: problems and recoveries", () => {
 
       expect(listAllTexts()).toEqual([
         "No successful exchange responses for 35 s",
-        "Resolved: Exchange silent (lasted 1 min)",
+        buildResolvedText("Exchange silent", START_TIME + 35_000, "1 min"),
       ]);
     });
 
@@ -225,7 +234,7 @@ describe("health monitor: problems and recoveries", () => {
 
       expect(listTexts()).toEqual([
         "Database write failed: connection lost",
-        "Resolved: Database writes failing (lasted 1 min)",
+        buildResolvedText("Database writes failing", START_TIME, "1 min"),
       ]);
     });
   });
@@ -238,7 +247,7 @@ describe("health monitor: problems and recoveries", () => {
 
       expect(listTexts()).toEqual([
         "Database is not ready at start: connection refused. Waiting",
-        "Resolved: Database not ready (lasted 2 min)",
+        buildResolvedText("Database not ready", START_TIME, "2 min"),
       ]);
     });
   });
@@ -258,7 +267,10 @@ describe("health monitor: problems and recoveries", () => {
 
       await vi.advanceTimersByTimeAsync(300_000);
 
-      expect(listTexts()).toEqual(["Disk free space is 12.3% (limit 20%)", "Resolved: Low disk space (lasted 15 min)"]);
+      expect(listTexts()).toEqual([
+        "Disk free space is 12.3% (limit 20%)",
+        buildResolvedText("Low disk space", START_TIME, "15 min"),
+      ]);
     });
 
     it("treats exactly 20% as normal", async () => {
@@ -268,29 +280,31 @@ describe("health monitor: problems and recoveries", () => {
       harness.readDiskFreePercent.mockResolvedValue(20);
       await vi.advanceTimersByTimeAsync(900_000);
 
-      expect(listTexts().at(-1)).toBe("Resolved: Low disk space (lasted 15 min)");
+      expect(listTexts().at(-1)).toBe(buildResolvedText("Low disk space", START_TIME, "15 min"));
     });
   });
 
   describe("clock drift", () => {
     it("reports the drift and the recovery when the drift is back within the limit", () => {
-      harness.monitor.handleClockDrift(-400);
+      harness.monitor.handleClockDrift({ driftMs: -400, uncertaintyMs: 0 });
       vi.setSystemTime(START_TIME + 300_000);
-      harness.monitor.handleClockDrift(250);
+      harness.monitor.handleClockDrift({ driftMs: 250, uncertaintyMs: 0 });
 
-      expect(listTexts()).toEqual(["Server clock differs from the exchange by 400 ms (limit 250 ms)"]);
+      expect(listTexts()).toEqual([
+        "Server clock differs from the exchange by 400 ms (limit 250 ms, measurement error up to 0 ms)",
+      ]);
 
       vi.setSystemTime(START_TIME + 899_999);
-      harness.monitor.handleClockDrift(250);
+      harness.monitor.handleClockDrift({ driftMs: 250, uncertaintyMs: 0 });
 
       expect(listTexts()).toHaveLength(1);
 
       vi.setSystemTime(START_TIME + 900_000);
-      harness.monitor.handleClockDrift(250);
+      harness.monitor.handleClockDrift({ driftMs: 250, uncertaintyMs: 0 });
 
       expect(listTexts()).toEqual([
-        "Server clock differs from the exchange by 400 ms (limit 250 ms)",
-        "Resolved: Clock drift (lasted 15 min)",
+        "Server clock differs from the exchange by 400 ms (limit 250 ms, measurement error up to 0 ms)",
+        buildResolvedText("Clock drift", START_TIME, "15 min"),
       ]);
     });
   });
@@ -313,7 +327,7 @@ describe("health monitor: problems and recoveries", () => {
       await vi.advanceTimersByTimeAsync(60_000);
 
       expect(listTexts()).toHaveLength(2);
-      expect(listTexts()[1]).toBe("Resolved: Polling gap (lasted 5 min)");
+      expect(listTexts()[1]).toBe(buildResolvedText("Polling gap", START_TIME + 40_000, "5 min"));
     });
 
     it("needs the five normal summaries to be consecutive: a bad summary in between starts the count again", async () => {
@@ -332,7 +346,7 @@ describe("health monitor: problems and recoveries", () => {
       await vi.advanceTimersByTimeAsync(60_000);
 
       expect(listTexts().filter((text) => text.startsWith("Resolved"))).toEqual([
-        "Resolved: Polling gap (lasted 10 min)",
+        buildResolvedText("Polling gap", START_TIME + 40_000, "10 min"),
       ]);
     });
 
@@ -366,7 +380,7 @@ describe("health monitor: problems and recoveries", () => {
 
       expect(listTexts()).toEqual([
         "Could not store the pause of address 10.0.0.3: disk full. A restart may send requests to a blocked address",
-        "Resolved: Address pause not stored: 10.0.0.3 (lasted 15 s)",
+        buildResolvedText("Address pause not stored: 10.0.0.3", START_TIME, "15 s"),
       ]);
     });
 
@@ -405,7 +419,7 @@ describe("health monitor: problems and recoveries", () => {
       vi.setSystemTime(START_TIME + 120_000);
       harness.monitor.handleDataLag(normalVerdict);
 
-      expect(listTexts()[1]).toBe("Resolved: Data lag (lasted 2 min)");
+      expect(listTexts()[1]).toBe(buildResolvedText("Data lag", START_TIME, "2 min"));
     });
 
     it("omits the list of coins when none is known", () => {
@@ -433,7 +447,7 @@ describe("health monitor: problems and recoveries", () => {
       await sender.drain();
 
       expect(scripted.sendText.mock.calls.map((call) => call[0])).toEqual([
-        `${MESSAGE_PREFIX}Database write failed: connection lost`,
+        `${buildHeader(START_TIME)}Database write failed: connection lost`,
       ]);
       expect(monitor.getActiveProblemList()).toHaveLength(1);
       expect(monitor.getRecentEventList(10).map((event) => event.kind)).toEqual(["raised"]);
@@ -442,47 +456,47 @@ describe("health monitor: problems and recoveries", () => {
     it("does not suppress a new episode after a recovery of an episode that lasted 30 minutes", async () => {
       const { monitor, sender, scripted } = createRealMonitor("heartbeat-long");
 
-      monitor.handleClockDrift(400);
+      monitor.handleClockDrift({ driftMs: 400, uncertaintyMs: 0 });
       await sender.drain();
       vi.setSystemTime(START_TIME + 1_800_000);
-      monitor.handleClockDrift(400);
+      monitor.handleClockDrift({ driftMs: 400, uncertaintyMs: 0 });
       vi.setSystemTime(START_TIME + 1_860_000);
-      monitor.handleClockDrift(10);
+      monitor.handleClockDrift({ driftMs: 10, uncertaintyMs: 0 });
       vi.setSystemTime(START_TIME + 2_460_000);
-      monitor.handleClockDrift(10);
+      monitor.handleClockDrift({ driftMs: 10, uncertaintyMs: 0 });
       await sender.drain();
       vi.setSystemTime(START_TIME + 2_520_000);
-      monitor.handleClockDrift(500);
+      monitor.handleClockDrift({ driftMs: 500, uncertaintyMs: 0 });
       await sender.drain();
 
       expect(scripted.sendText.mock.calls.map((call) => call[0])).toEqual([
-        `${MESSAGE_PREFIX}Server clock differs from the exchange by 400 ms (limit 250 ms)`,
-        `${MESSAGE_PREFIX}Resolved: Clock drift (lasted 41 min)`,
-        `${MESSAGE_PREFIX}Server clock differs from the exchange by 500 ms (limit 250 ms)`,
+        `${buildHeader(START_TIME)}Server clock differs from the exchange by 400 ms (limit 250 ms, measurement error up to 0 ms)`,
+        `${buildHeader(START_TIME + 2_460_000)}${buildResolvedText("Clock drift", START_TIME, "41 min")}`,
+        `${buildHeader(START_TIME + 2_520_000)}Server clock differs from the exchange by 500 ms (limit 250 ms, measurement error up to 0 ms)`,
       ]);
     });
 
     it("keeps the repeat limit after a short episode and sends nothing about the suppressed next episode", async () => {
       const { monitor, sender, scripted } = createRealMonitor("heartbeat-short");
 
-      monitor.handleClockDrift(400);
+      monitor.handleClockDrift({ driftMs: 400, uncertaintyMs: 0 });
       await sender.drain();
       vi.setSystemTime(START_TIME + 60_000);
-      monitor.handleClockDrift(10);
+      monitor.handleClockDrift({ driftMs: 10, uncertaintyMs: 0 });
       vi.setSystemTime(START_TIME + 660_000);
-      monitor.handleClockDrift(10);
+      monitor.handleClockDrift({ driftMs: 10, uncertaintyMs: 0 });
       await sender.drain();
       vi.setSystemTime(START_TIME + 720_000);
-      monitor.handleClockDrift(500);
+      monitor.handleClockDrift({ driftMs: 500, uncertaintyMs: 0 });
       vi.setSystemTime(START_TIME + 780_000);
-      monitor.handleClockDrift(10);
+      monitor.handleClockDrift({ driftMs: 10, uncertaintyMs: 0 });
       vi.setSystemTime(START_TIME + 1_380_000);
-      monitor.handleClockDrift(10);
+      monitor.handleClockDrift({ driftMs: 10, uncertaintyMs: 0 });
       await sender.drain();
 
       expect(scripted.sendText.mock.calls.map((call) => call[0])).toEqual([
-        `${MESSAGE_PREFIX}Server clock differs from the exchange by 400 ms (limit 250 ms)`,
-        `${MESSAGE_PREFIX}Resolved: Clock drift (lasted 11 min)`,
+        `${buildHeader(START_TIME)}Server clock differs from the exchange by 400 ms (limit 250 ms, measurement error up to 0 ms)`,
+        `${buildHeader(START_TIME + 660_000)}${buildResolvedText("Clock drift", START_TIME, "11 min")}`,
       ]);
       expect(monitor.getRecentEventList(10).map((event) => event.kind)).toEqual([
         "resolved",
@@ -495,12 +509,12 @@ describe("health monitor: problems and recoveries", () => {
 
   describe("problem list", () => {
     it("exposes active problems and recent events through the monitor", () => {
-      harness.monitor.handleClockDrift(400);
+      harness.monitor.handleClockDrift({ driftMs: 400, uncertaintyMs: 0 });
       harness.monitor.handleDatabaseNotReady(new Error("down"));
       vi.setSystemTime(START_TIME + 1000);
-      harness.monitor.handleClockDrift(0);
+      harness.monitor.handleClockDrift({ driftMs: 0, uncertaintyMs: 0 });
       vi.setSystemTime(START_TIME + 601_000);
-      harness.monitor.handleClockDrift(0);
+      harness.monitor.handleClockDrift({ driftMs: 0, uncertaintyMs: 0 });
 
       expect(harness.monitor.getActiveProblemList().map((problem) => problem.key)).toEqual(["database-not-ready"]);
       expect(harness.monitor.getRecentEventList(2).map((event) => [event.kind, event.key])).toEqual([

@@ -3,14 +3,20 @@ import type { AddressChannel, ExchangeResponse } from "../shared/oiParser.types.
 import type { HealthMonitor } from "../health/healthMonitor.types.js";
 import type { CreateExchangeHousekeepingArgs, ExchangeHousekeeping } from "./exchangeHousekeeping.types.js";
 
+const MIDPOINT_DIVISOR = 2;
+
 function reportClockDrift(response: ExchangeResponse<number>, healthMonitor: HealthMonitor): void {
   if (response.outcome !== ExchangeOutcomeEnum.Ok || response.value === null) {
     return;
   }
 
-  const driftMs = response.value - (response.sentAt + response.receivedAt) / 2;
+  const roundTripMs = Math.max(response.receivedAt - response.sentAt, 0);
+  const driftMs = response.value - (response.sentAt + response.receivedAt) / MIDPOINT_DIVISOR;
 
-  healthMonitor.handleClockDrift(Math.round(driftMs));
+  healthMonitor.handleClockDrift({
+    driftMs: Math.round(driftMs),
+    uncertaintyMs: Math.round(roundTripMs / MIDPOINT_DIVISOR),
+  });
 }
 
 function createExchangeHousekeeping(args: CreateExchangeHousekeepingArgs): ExchangeHousekeeping {

@@ -25,6 +25,7 @@ const TELEGRAM = { botToken: "123456:ABC-def_1", chatIdList: [OWN_CHAT_ID] };
 const DATABASE_URL = "postgres://oi_test:oi_test@127.0.0.1:1/oi_test";
 const WAIT_MS = 5000;
 const ERROR_LEVEL = 50;
+const STARTED_MESSAGE_PATTERN = /^\[oi-parser-binance\] \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\nStarted/;
 const SERVER_AHEAD_MS = 10 * 60_000;
 
 function readLineList(text: string | undefined, expectation: LayoutExpectation = {}): string[] {
@@ -181,8 +182,7 @@ describe("oi parser app: Telegram commands", () => {
     await harness.app.start();
     await waitForPolling();
     await waitUntil({
-      isReady: () =>
-        fake.getSentMessageList().some((message) => message.text.startsWith("[oi-parser-binance] Started")),
+      isReady: () => fake.getSentMessageList().some((message) => STARTED_MESSAGE_PATTERN.test(message.text)),
       timeoutMs: WAIT_MS,
       description: "the start alert is sent by the bot",
     });

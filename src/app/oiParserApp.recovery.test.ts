@@ -17,7 +17,8 @@ const SYMBOL_LIST = ["AAAUSDT", "BBBUSDT"];
 const DATABASE_URL = "postgres://oi_test:oi_test@127.0.0.1:1/oi_test";
 const MINUTE_MS = 60_000;
 const SECOND_MS = 1000;
-const PREFIX = "[oi-parser-binance] ";
+const HEADER_PATTERN = /^\[oi-parser-binance\] \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\n/;
+const SINCE_PATTERN = "since \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} UTC";
 
 function createFakeDataLagQuery(): FakeDataLagQueryState {
   const state: FakeDataLagQueryState = {
@@ -54,7 +55,7 @@ describe("oi parser app: recoveries", () => {
   }
 
   function listAlertText(): string[] {
-    return (harness?.alertTextList ?? []).map((text) => text.slice(PREFIX.length));
+    return (harness?.alertTextList ?? []).map((text) => text.replace(HEADER_PATTERN, ""));
   }
 
   beforeEach(() => {
@@ -93,7 +94,7 @@ describe("oi parser app: recoveries", () => {
     await startPromise;
 
     expect(listAlertText().filter((text) => text.startsWith("Resolved"))).toEqual([
-      expect.stringMatching(/^Resolved: Database not ready \(lasted \d+ s\)$/),
+      expect.stringMatching(new RegExp(`^Resolved: Database not ready \\(${SINCE_PATTERN}, lasted \\d+ s\\)$`)),
     ]);
   });
 
@@ -217,7 +218,9 @@ describe("oi parser app: recoveries", () => {
     await vi.advanceTimersByTimeAsync(20 * SECOND_MS);
 
     expect(listAlertText().filter((text) => text.startsWith("Resolved: Address pause not stored"))).toEqual([
-      expect.stringMatching(new RegExp(`^Resolved: Address pause not stored: ${ADDRESS_A} \\(lasted \\d+ s\\)$`)),
+      expect.stringMatching(
+        new RegExp(`^Resolved: Address pause not stored: ${ADDRESS_A} \\(${SINCE_PATTERN}, lasted \\d+ s\\)$`),
+      ),
     ]);
   });
 });

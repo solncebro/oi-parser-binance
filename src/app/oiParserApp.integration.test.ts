@@ -428,7 +428,11 @@ describe("oi parser app on a real PostgreSQL", () => {
     expect(exchange.requestRecordList).toEqual([]);
     expect(harness.createdClientAddressList).toEqual([]);
     expect(harness.alertTextList).toEqual([
-      `[oi-parser-binance] No source address from SOURCE_ADDRESS_LIST is present on the network interfaces: ${ADDRESS_A}, ${ADDRESS_B}`,
+      expect.stringMatching(
+        new RegExp(
+          `^\\[oi-parser-binance\\] \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} UTC\\nNo source address from SOURCE_ADDRESS_LIST is present on the network interfaces: ${ADDRESS_A}, ${ADDRESS_B}$`,
+        ),
+      ),
     ]);
     expect(harness.memoryLogger.recordList.some((record) => record.alertKey === "fatal-no-address")).toBe(true);
 

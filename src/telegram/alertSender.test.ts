@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 
 import { createMemoryLogger } from "../health/memoryLogger.testHelper.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createAlertSender } from "./alertSender.js";
 import type { CollectSendOffsetListArgs, TimerWithRef } from "./alertSender.testHelper.types.js";
 import type { AlertTransport, DrainableAlertSender } from "./alertSender.types.js";
@@ -10,6 +11,11 @@ const WARN_LEVEL = 40;
 const ERROR_LEVEL = 50;
 const DEBUG_LEVEL = 20;
 const INFO_LEVEL = 30;
+const BASE_TIME = 1_795_850_000_000;
+
+function buildHeader(timeMs: number): string {
+  return `[oi-parser-binance] ${formatUtcTimestamp(timeMs)}\n`;
+}
 
 function createFakeTransport(implementation?: (text: string) => Promise<void>) {
   const sendText = vi.fn(implementation ?? (() => Promise.resolve()));
@@ -21,7 +27,7 @@ function createFakeTransport(implementation?: (text: string) => Promise<void>) {
 describe("createAlertSender", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.setSystemTime(1_795_850_000_000);
+    vi.setSystemTime(BASE_TIME);
   });
 
   afterEach(() => {
@@ -37,7 +43,7 @@ describe("createAlertSender", () => {
     await sender.drain();
 
     expect(sendText).toHaveBeenCalledTimes(1);
-    expect(sendText).toHaveBeenCalledWith("[oi-parser-binance] Something happened");
+    expect(sendText).toHaveBeenCalledWith(`${buildHeader(BASE_TIME)}Something happened`);
   });
 
   it("returns immediately without waiting for the send", () => {
@@ -151,7 +157,7 @@ describe("createAlertSender", () => {
     await sender.drain();
 
     expect(sendText).toHaveBeenCalledTimes(2);
-    expect(sendText).toHaveBeenLastCalledWith("[oi-parser-binance] third");
+    expect(sendText).toHaveBeenLastCalledWith(`${buildHeader(BASE_TIME + 60_000)}third`);
   });
 
   it("still suppresses a repeat after a successful send", async () => {
@@ -187,7 +193,7 @@ describe("createAlertSender", () => {
     await drained;
 
     expect(sendText).toHaveBeenCalledTimes(2);
-    expect(sendText).toHaveBeenLastCalledWith("[oi-parser-binance] next");
+    expect(sendText).toHaveBeenLastCalledWith(`${buildHeader(BASE_TIME)}next`);
 
     const errorList = recordList.filter((record) => record.level === ERROR_LEVEL);
 
@@ -216,9 +222,7 @@ describe("createAlertSender", () => {
     await sender.drain();
 
     expect(sendText).toHaveBeenCalledTimes(2);
-    expect(sendText).toHaveBeenLastCalledWith(
-      `[oi-parser-binance] again (raised at ${new Date(1_795_850_000_000).toISOString()})`,
-    );
+    expect(sendText).toHaveBeenLastCalledWith(`${buildHeader(BASE_TIME + 15_000)}again`);
   });
 
   it("leaves no pending timer after a normal send", async () => {
@@ -289,10 +293,10 @@ describe("createAlertSender", () => {
     await drained;
 
     expect(eventList).toEqual([
-      "start [oi-parser-binance] one",
-      "end [oi-parser-binance] one",
-      "start [oi-parser-binance] two",
-      "end [oi-parser-binance] two",
+      `start ${buildHeader(BASE_TIME)}one`,
+      `end ${buildHeader(BASE_TIME)}one`,
+      `start ${buildHeader(BASE_TIME)}two`,
+      `end ${buildHeader(BASE_TIME)}two`,
     ]);
   });
 
@@ -427,7 +431,7 @@ describe("createAlertSender", () => {
       await sender.drain();
 
       expect(sendText).toHaveBeenCalledTimes(2);
-      expect(sendText).toHaveBeenLastCalledWith("[oi-parser-binance] Address is disabled");
+      expect(sendText).toHaveBeenLastCalledWith(`${buildHeader(BASE_TIME)}Address is disabled`);
       expect(vi.getTimerCount()).toBe(0);
 
       await vi.advanceTimersByTimeAsync(600_000);
@@ -452,7 +456,7 @@ describe("createAlertSender", () => {
       await sender.drain();
 
       expect(sendText).toHaveBeenCalledTimes(2);
-      expect(sendText).toHaveBeenLastCalledWith("[oi-parser-binance] new text");
+      expect(sendText).toHaveBeenLastCalledWith(`${buildHeader(BASE_TIME)}new text`);
 
       await vi.advanceTimersByTimeAsync(600_000);
 
@@ -485,7 +489,7 @@ describe("createAlertSender", () => {
       await sender.drain();
 
       expect(sendText).toHaveBeenCalledTimes(3);
-      expect(sendText).toHaveBeenLastCalledWith("[oi-parser-binance] new text");
+      expect(sendText).toHaveBeenLastCalledWith(`${buildHeader(BASE_TIME + 60_000)}new text`);
     });
 
     it("retries waiting alerts one by one in the order of their first failure", async () => {
@@ -505,12 +509,12 @@ describe("createAlertSender", () => {
       await sender.drain();
 
       expect(sendText.mock.calls.map((call) => call[0])).toEqual([
-        "[oi-parser-binance] first",
-        "[oi-parser-binance] second",
-        "[oi-parser-binance] third",
-        "[oi-parser-binance] first updated",
-        "[oi-parser-binance] second",
-        "[oi-parser-binance] third",
+        `${buildHeader(BASE_TIME)}first`,
+        `${buildHeader(BASE_TIME)}second`,
+        `${buildHeader(BASE_TIME)}third`,
+        `${buildHeader(BASE_TIME)}first updated`,
+        `${buildHeader(BASE_TIME)}second`,
+        `${buildHeader(BASE_TIME)}third`,
       ]);
     });
 

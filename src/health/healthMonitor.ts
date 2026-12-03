@@ -7,13 +7,14 @@ import type {
   SampleOutcome,
   SweepResultEnum,
 } from "../shared/oiParser.types.js";
-import { getMinuteStart, MINUTE_MS } from "../shared/time.js";
+import { formatUtcTimestamp, getMinuteStart, MINUTE_MS } from "../shared/time.js";
 import { formatPollPlanText } from "../polling/pollPlan.js";
 import type { DataLagVerdict } from "./dataLagMonitor.types.js";
 import { formatDuration } from "./durationText.js";
 import { writeHeartbeat } from "./heartbeat.js";
 import type {
   ActiveProblem,
+  ClockDriftMeasurement,
   CreateHealthMonitorArgs,
   HealthMonitor,
   ProblemEvent,
@@ -70,7 +71,7 @@ function buildAddressAlertText(change: AddressStateChange): string {
     return `Address ${change.sourceAddress} is banned by the exchange and disabled until restart${detailText}`;
   }
 
-  const untilText = change.pausedUntil === null ? "" : ` until ${new Date(change.pausedUntil).toISOString()}`;
+  const untilText = change.pausedUntil === null ? "" : ` until ${formatUtcTimestamp(change.pausedUntil)}`;
 
   return `Address ${change.sourceAddress} paused: ${change.reason}${untilText}${detailText}`;
 }
@@ -363,19 +364,30 @@ function createHealthMonitor(args: CreateHealthMonitorArgs): HealthMonitor {
     );
   }
 
-  function handleClockDrift(driftMs: number): void {
-    if (Math.abs(driftMs) > CLOCK_DRIFT_LIMIT_MS) {
-      raiseProblem(
-        { key: "clock-drift", title: "Clock drift", confirmMs: CLOCK_DRIFT_CONFIRM_MS },
-        {
-          key: "clock-drift",
-          text: `Server clock differs from the exchange by ${String(Math.round(Math.abs(driftMs)))} ms (limit ${String(CLOCK_DRIFT_LIMIT_MS)} ms)`,
-          minRepeatIntervalMs: SLOW_ALERT_REPEAT_MS,
-        },
-      );
-    } else {
+  function handleClockDrift(measurement: ClockDriftMeasurement): void {
+    const { driftMs, uncertaintyMs } = measurement;
+    const absoluteDriftMs = Math.round(Math.abs(driftMs));
+
+    if (absoluteDriftMs <= CLOCK_DRIFT_LIMIT_MS) {
       problemTracker.clear("clock-drift");
+
+      return;
     }
+
+    if (absoluteDriftMs - uncertaintyMs <= CLOCK_DRIFT_LIMIT_MS) {
+      logger.info({ driftMs, uncertaintyMs }, "clock drift measurement skipped, the time request was too slow");
+
+      return;
+    }
+
+    raiseProblem(
+      { key: "clock-drift", title: "Clock drift", confirmMs: CLOCK_DRIFT_CONFIRM_MS },
+      {
+        key: "clock-drift",
+        text: `Server clock differs from the exchange by ${String(absoluteDriftMs)} ms (limit ${String(CLOCK_DRIFT_LIMIT_MS)} ms, measurement error up to ${String(uncertaintyMs)} ms)`,
+        minRepeatIntervalMs: SLOW_ALERT_REPEAT_MS,
+      },
+    );
   }
 
   function handleBufferOverflow(droppedCount: number): void {

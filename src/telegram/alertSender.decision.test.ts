@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMemoryLogger } from "../health/memoryLogger.testHelper.js";
 import { AlertDecisionEnum } from "../shared/oiParser.types.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createAlertSender } from "./alertSender.js";
 import type { AlertTransport } from "./alertSender.types.js";
 
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
-const PREFIX = "[oi-parser-binance] ";
+const HEADER_PATTERN = /^\[oi-parser-binance\] \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\n/;
 
 function createSlowTransport(delayMs: number) {
   const deliveredList: string[] = [];
@@ -21,7 +22,7 @@ function createSlowTransport(delayMs: number) {
       throw new Error("telegram unavailable");
     }
 
-    deliveredList.push(text.replace(PREFIX, ""));
+    deliveredList.push(text.replace(HEADER_PATTERN, ""));
   });
   const transport: AlertTransport = { sendText };
 
@@ -193,7 +194,7 @@ describe("alert sender decisions and key generations", () => {
       const lateAlertText = deliveredList.find((text) => text.startsWith("episode 1"));
 
       expect(deliveredList[0]).toBe("Resolved k");
-      expect(lateAlertText).toBe(`episode 1 (raised at ${new Date(1_795_850_000_000).toISOString()})`);
+      expect(lateAlertText).toBe(`episode 1 (delivered at ${formatUtcTimestamp(1_795_850_000_000 + 62_000)})`);
     });
 
     it("creates a retry for a send that fails after the key was reset and delivers it late", async () => {
@@ -209,7 +210,7 @@ describe("alert sender decisions and key generations", () => {
       await vi.advanceTimersByTimeAsync(600_000);
       await sender.drain();
 
-      expect(deliveredList).toEqual([`episode 1 (raised at ${new Date(1_795_850_000_000).toISOString()})`]);
+      expect(deliveredList).toEqual([`episode 1 (delivered at ${formatUtcTimestamp(1_795_850_000_000 + 65_000)})`]);
     });
 
     it("keeps suppressing a repeat of the new episode while its own send is running", async () => {

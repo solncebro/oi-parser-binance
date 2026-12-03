@@ -1,5 +1,6 @@
 import { AlertDecisionEnum } from "../shared/oiParser.types.js";
 import type { Alert, AlertDeliveredHandler } from "../shared/oiParser.types.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import type {
   AlertKeyState,
   AlertTransport,
@@ -32,11 +33,10 @@ function computeRepeatIntervalMs(baseIntervalMs: number, sentCount: number): num
 }
 
 function buildMessageText(args: BuildMessageTextArgs): string {
-  const { text, firstArrivalAt, sentAt } = args;
-  const lateSuffix =
-    sentAt - firstArrivalAt > LATE_DELIVERY_MS ? ` (raised at ${new Date(firstArrivalAt).toISOString()})` : "";
+  const { text, occurredAt, sentAt } = args;
+  const lateSuffix = sentAt - occurredAt > LATE_DELIVERY_MS ? ` (delivered at ${formatUtcTimestamp(sentAt)})` : "";
 
-  return `${MESSAGE_PREFIX}${text}${lateSuffix}`;
+  return `${MESSAGE_PREFIX}${formatUtcTimestamp(occurredAt)}\n${text}${lateSuffix}`;
 }
 
 function isRetryDue(pendingRetry: PendingRetry, now: number): boolean {
@@ -185,11 +185,12 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
     }
 
     const sentText = pendingRetry.text;
+    const sentOccurredAt = pendingRetry.occurredAt;
 
     try {
       await sendWithTimeout(
         activeTransport,
-        buildMessageText({ text: sentText, firstArrivalAt: pendingRetry.firstArrivalAt, sentAt: Date.now() }),
+        buildMessageText({ text: sentText, occurredAt: sentOccurredAt, sentAt: Date.now() }),
         pendingRetry.chatIdList,
       );
     } catch (error) {
@@ -220,7 +221,6 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
     if (pendingRetry.text === sentText) {
       pendingRetryByKey.delete(key);
     } else {
-      pendingRetry.firstArrivalAt = getKeyState(key).lastArrivalAt ?? Date.now();
       pendingRetry.attemptCount = 1;
       pendingRetry.lastAttemptAt = Date.now();
     }
@@ -245,14 +245,12 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
   }
 
   function registerDeliveryFailure(args: DeliverArgs, error: unknown): void {
-    const { alert, firstArrivalAt, generation, onDelivered } = args;
+    const { alert, occurredAt, generation, onDelivered } = args;
     const failure = readChatFailure(error);
-    const previousRetry = pendingRetryByKey.get(alert.key);
     const isDelivered = failure.deliveredChatCount > 0;
     const pendingRetry: PendingRetry = {
       text: alert.text,
-      firstArrivalAt:
-        previousRetry !== undefined && !previousRetry.isDelivered ? previousRetry.firstArrivalAt : firstArrivalAt,
+      occurredAt,
       attemptCount: 1,
       lastAttemptAt: Date.now(),
       chatIdList: failure.failedChatIdList,
@@ -271,13 +269,13 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
   }
 
   async function deliver(activeTransport: AlertTransport, args: DeliverArgs): Promise<void> {
-    const { alert, firstArrivalAt, generation, onDelivered } = args;
+    const { alert, occurredAt, generation, onDelivered } = args;
     const state = getKeyState(alert.key);
 
     try {
       await sendWithTimeout(
         activeTransport,
-        buildMessageText({ text: alert.text, firstArrivalAt, sentAt: Date.now() }),
+        buildMessageText({ text: alert.text, occurredAt, sentAt: Date.now() }),
         null,
       );
 
@@ -300,11 +298,13 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
   function sendAlert(alert: Alert, onDelivered?: AlertDeliveredHandler): AlertDecisionEnum {
     try {
       const now = Date.now();
+      const occurredAt = alert.occurredAtMs ?? now;
       const state = touchKeyState(alert, now);
       const pendingRetry = pendingRetryByKey.get(alert.key);
 
       if (pendingRetry !== undefined) {
         pendingRetry.text = alert.text;
+        pendingRetry.occurredAt = occurredAt;
       }
 
       if (pendingRetry !== undefined && !pendingRetry.isDelivered) {
@@ -335,7 +335,7 @@ function createAlertSender(args: CreateAlertSenderArgs): DrainableAlertSender {
 
       state.inFlightCount += 1;
       sendChain = sendChain.then(() =>
-        deliver(transport, { alert, firstArrivalAt: now, generation, onDelivered: onDelivered ?? null }),
+        deliver(transport, { alert, occurredAt, generation, onDelivered: onDelivered ?? null }),
       );
 
       return AlertDecisionEnum.Sent;

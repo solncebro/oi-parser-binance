@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createRecoveryHarness } from "./healthMonitor.recovery.testHelper.js";
 import type { RecoveryHarness } from "./healthMonitor.recovery.testHelper.types.js";
 
@@ -50,7 +51,7 @@ describe("health monitor: data lag check problem", () => {
     expect(harness.monitor.getActiveProblemList()).toEqual([]);
     expect(harness.alertList.map((alert) => alert.text)).toEqual([
       "Data lag check cannot read the database: connection lost",
-      "Resolved: Data lag check failing (lasted 0 s)",
+      `Resolved: Data lag check failing (since ${formatUtcTimestamp(START_TIME)}, lasted 0 s)`,
     ]);
   });
 });

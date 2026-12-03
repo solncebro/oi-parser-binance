@@ -1,3 +1,5 @@
+import type { Alert } from "../shared/oiParser.types.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { formatDuration } from "./durationText.js";
 import type { ActiveProblem, ProblemEvent } from "./healthMonitor.types.js";
 import type {
@@ -10,6 +12,10 @@ import type {
 
 const MAX_EVENT_COUNT = 50;
 const RESET_AFTER_EPISODE_MS = 1_800_000;
+
+function buildOngoingAlert(alert: Alert, sinceMs: number): Alert {
+  return { ...alert, text: `${alert.text} (ongoing since ${formatUtcTimestamp(sinceMs)})` };
+}
 
 function createProblemTracker(args: CreateProblemTrackerArgs): ProblemTracker {
   const { alertSender } = args;
@@ -40,11 +46,14 @@ function createProblemTracker(args: CreateProblemTrackerArgs): ProblemTracker {
   }
 
   function sendResolved(key: string, parkedResolved: ParkedResolved): void {
+    const { title, sinceMs, resolvedAtMs } = parkedResolved;
+
     alertSender.sendAlert({
       key: `resolved:${key}`,
-      text: `Resolved: ${parkedResolved.title} (lasted ${formatDuration(parkedResolved.durationMs)})`,
+      text: `Resolved: ${title} (since ${formatUtcTimestamp(sinceMs)}, lasted ${formatDuration(resolvedAtMs - sinceMs)})`,
       minRepeatIntervalMs: 0,
       isRoutine: true,
+      occurredAtMs: resolvedAtMs,
     });
   }
 
@@ -81,7 +90,9 @@ function createProblemTracker(args: CreateProblemTrackerArgs): ProblemTracker {
       state.alertKeySet.add(problem.alert.key);
     }
 
-    alertSender.sendAlert(problem.alert, () => {
+    const alert = existingState === undefined ? problem.alert : buildOngoingAlert(problem.alert, existingState.sinceMs);
+
+    alertSender.sendAlert(alert, () => {
       handleDelivered(problem.key);
     });
   }
@@ -92,10 +103,12 @@ function createProblemTracker(args: CreateProblemTrackerArgs): ProblemTracker {
     stateByKey.delete(key);
     recordEvent({ atMs: now, kind: "resolved", key, title: state.title, durationMs });
 
+    const parkedResolved: ParkedResolved = { title: state.title, sinceMs: state.sinceMs, resolvedAtMs: now };
+
     if (state.isAnnounced) {
-      sendResolved(key, { title: state.title, durationMs });
+      sendResolved(key, parkedResolved);
     } else {
-      parkedResolvedByKey.set(key, { title: state.title, durationMs });
+      parkedResolvedByKey.set(key, parkedResolved);
     }
 
     if (durationMs < RESET_AFTER_EPISODE_MS) {

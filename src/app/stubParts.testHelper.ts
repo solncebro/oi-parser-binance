@@ -1,4 +1,5 @@
 import type { StoredAddressPause } from "../database/addressPauseStore.types.js";
+import type { ClockDriftMeasurement } from "../health/healthMonitor.types.js";
 import type { ExchangeRequest, ExchangeResponse, KlineWriteResult } from "../shared/oiParser.types.js";
 import type {
   CreateStubAddressChannelArgs,
@@ -41,7 +42,7 @@ function createStubAddressChannel(args: CreateStubAddressChannelArgs): StubAddre
 }
 
 function createStubHealthMonitor(): StubHealthMonitor {
-  const clockDriftList: number[] = [];
+  const clockDriftList: ClockDriftMeasurement[] = [];
 
   return {
     clockDriftList,
@@ -57,8 +58,8 @@ function createStubHealthMonitor(): StubHealthMonitor {
     handleSweepScheduleUnavailable: () => undefined,
     handleSweepScheduleRestored: () => undefined,
     handleAddressStateChanged: () => undefined,
-    handleClockDrift: (driftMs) => {
-      clockDriftList.push(driftMs);
+    handleClockDrift: (measurement) => {
+      clockDriftList.push(measurement);
     },
     handleBufferOverflow: () => undefined,
     handleDatabaseNotReady: () => undefined,

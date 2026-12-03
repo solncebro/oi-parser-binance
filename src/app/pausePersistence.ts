@@ -1,4 +1,5 @@
 import type { StoredAddressPause } from "../database/addressPauseStore.types.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import type {
   AddressPauseState,
   CreatePausePersistenceArgs,
@@ -120,7 +121,7 @@ function createPausePersistence(args: CreatePausePersistenceArgs): PausePersiste
       state.notifiedUntil = pausedUntil;
       alertSender.sendAlert({
         key: `address:${sourceAddress}:pause-extended`,
-        text: `Address ${sourceAddress} exchange pause extended until ${new Date(pausedUntil).toISOString()}`,
+        text: `Address ${sourceAddress} exchange pause extended until ${formatUtcTimestamp(pausedUntil)}`,
         minRepeatIntervalMs: 0,
       });
     }

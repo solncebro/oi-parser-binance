@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMemoryLogger } from "../health/memoryLogger.testHelper.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createAlertSender } from "./alertSender.js";
 import {
   advanceTo,
@@ -13,6 +14,10 @@ import {
 const START_TIME = 1_795_850_000_000;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
+
+function buildHeader(timeMs: number): string {
+  return `[oi-parser-binance] ${formatUtcTimestamp(timeMs)}\n`;
+}
 
 function createSenderWithTransport() {
   const { logger } = createMemoryLogger();
@@ -167,7 +172,7 @@ describe("alert sender repeat rules", () => {
       expect(listFailedOffsetList(attemptList, START_TIME)).toEqual(expectedFailedOffsetList);
       expect(listDeliveredOffsetList(attemptList, START_TIME)).toEqual([(1 + 129) * MINUTE_MS]);
       expect(attemptList.at(-1)?.text).toBe(
-        `[oi-parser-binance] Address is disabled (raised at ${new Date(raisedAt).toISOString()})`,
+        `${buildHeader(raisedAt)}Address is disabled (delivered at ${formatUtcTimestamp(START_TIME + 130 * MINUTE_MS)})`,
       );
       expect(vi.getTimerCount()).toBe(0);
     });
@@ -181,7 +186,7 @@ describe("alert sender repeat rules", () => {
       setAvailable(true);
       await advanceTo({ targetMs: START_TIME + MINUTE_MS, sender });
 
-      expect(attemptList.at(-1)).toMatchObject({ isDelivered: true, text: "[oi-parser-binance] x" });
+      expect(attemptList.at(-1)).toMatchObject({ isDelivered: true, text: `${buildHeader(START_TIME)}x` });
     });
 
     it("delivers the latest text of a lasting trouble soon after the recovery and does not grow the series while down", async () => {
@@ -210,9 +215,11 @@ describe("alert sender repeat rules", () => {
         134 * MINUTE_MS,
       ]);
       expect(deliveredList[0]?.text).toBe(
-        `[oi-parser-binance] trouble ${String(129 * MINUTE_MS - 5000)} (raised at ${new Date(START_TIME).toISOString()})`,
+        `${buildHeader(START_TIME + 129 * MINUTE_MS - 5000)}trouble ${String(129 * MINUTE_MS - 5000)}`,
       );
-      expect(deliveredList[1]?.text).toBe(`[oi-parser-binance] trouble ${String(130 * MINUTE_MS)}`);
+      expect(deliveredList[1]?.text).toBe(
+        `${buildHeader(START_TIME + 130 * MINUTE_MS)}trouble ${String(130 * MINUTE_MS)}`,
+      );
     });
 
     it("replaces the text of a waiting alert and sends no separate message", async () => {
@@ -231,7 +238,7 @@ describe("alert sender repeat rules", () => {
       await advanceTo({ targetMs: START_TIME + MINUTE_MS, sender });
 
       expect(sendText).toHaveBeenCalledTimes(2);
-      expect(sendText).toHaveBeenLastCalledWith("[oi-parser-binance] newest");
+      expect(sendText).toHaveBeenLastCalledWith(`${buildHeader(START_TIME)}newest`);
     });
 
     it("keeps no more waiting alerts than there are keys after 10 000 calls while Telegram is down", async () => {

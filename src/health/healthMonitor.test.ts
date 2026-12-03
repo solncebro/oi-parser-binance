@@ -12,6 +12,7 @@ import {
   SweepResultEnum,
 } from "../shared/oiParser.types.js";
 import type { AddressStateChange, AlertSender, RequestReport } from "../shared/oiParser.types.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createAlertSender } from "../telegram/alertSender.js";
 import {
   advanceTo,
@@ -491,7 +492,7 @@ describe("createHealthMonitor", () => {
       expect(sendAlert).toHaveBeenCalledWith(
         {
           key: "address:10.0.0.2:rateLimited",
-          text: "Address 10.0.0.2 paused: rateLimited until 2026-11-28T07:20:00.000Z",
+          text: "Address 10.0.0.2 paused: rateLimited until 2026-11-28 07:20:00 UTC",
           minRepeatIntervalMs: 60_000,
         },
         expect.any(Function),
@@ -530,7 +531,7 @@ describe("createHealthMonitor", () => {
       expect(sendAlert).toHaveBeenCalledWith(
         {
           key: "address:10.0.0.2:forbidden",
-          text: "Address 10.0.0.2 paused: forbidden until 2026-11-28T07:20:00.000Z. HTTP 403",
+          text: "Address 10.0.0.2 paused: forbidden until 2026-11-28 07:20:00 UTC. HTTP 403",
           minRepeatIntervalMs: 60_000,
         },
         expect.any(Function),
@@ -558,7 +559,7 @@ describe("createHealthMonitor", () => {
         2,
         {
           key: "address:10.0.0.2:banned:disabled",
-          text: "Address 10.0.0.2 is banned by the exchange and disabled until restart. HTTP 418",
+          text: `Address 10.0.0.2 is banned by the exchange and disabled until restart. HTTP 418 (ongoing since ${formatUtcTimestamp(START_TIME)})`,
           minRepeatIntervalMs: 60_000,
         },
         expect.any(Function),
@@ -575,7 +576,7 @@ describe("createHealthMonitor", () => {
       expect(sendAlert).toHaveBeenCalledWith(
         {
           key: "address:10.0.0.2:banned",
-          text: "Address 10.0.0.2 paused: banned until 2026-11-28T07:20:00.000Z",
+          text: "Address 10.0.0.2 paused: banned until 2026-11-28 07:20:00 UTC",
           minRepeatIntervalMs: 60_000,
         },
         expect.any(Function),
@@ -929,8 +930,8 @@ describe("createHealthMonitor", () => {
     it("does not alert at 250 ms", () => {
       const { monitor: current, sendAlert } = createMonitor({});
 
-      current.handleClockDrift(250);
-      current.handleClockDrift(-250);
+      current.handleClockDrift({ driftMs: 250, uncertaintyMs: 0 });
+      current.handleClockDrift({ driftMs: -250, uncertaintyMs: 0 });
 
       expect(sendAlert).not.toHaveBeenCalled();
     });
@@ -938,17 +939,21 @@ describe("createHealthMonitor", () => {
     it("alerts at 251 ms and at -251 ms", () => {
       const { monitor: current, sendAlert } = createMonitor({});
 
-      current.handleClockDrift(251);
-      current.handleClockDrift(-251);
+      current.handleClockDrift({ driftMs: 251, uncertaintyMs: 0 });
+      current.handleClockDrift({ driftMs: -251, uncertaintyMs: 0 });
 
       const expected = {
         key: "clock-drift",
-        text: "Server clock differs from the exchange by 251 ms (limit 250 ms)",
+        text: "Server clock differs from the exchange by 251 ms (limit 250 ms, measurement error up to 0 ms)",
         minRepeatIntervalMs: 3_600_000,
       };
 
       expect(sendAlert).toHaveBeenNthCalledWith(1, expected, expect.any(Function));
-      expect(sendAlert).toHaveBeenNthCalledWith(2, expected, expect.any(Function));
+      expect(sendAlert).toHaveBeenNthCalledWith(
+        2,
+        { ...expected, text: `${expected.text} (ongoing since ${formatUtcTimestamp(START_TIME)})` },
+        expect.any(Function),
+      );
     });
   });
 
@@ -1283,6 +1288,7 @@ describe("createHealthMonitor", () => {
         throw new Error("alert failed");
       });
       current.start();
+      await waitForFileContent(heartbeatFilePath, String(START_TIME));
 
       for (let step = 1; step <= 8; step += 1) {
         await vi.advanceTimersByTimeAsync(5000);

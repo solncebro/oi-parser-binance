@@ -1,5 +1,5 @@
 import type { AddressPauseStore, StoredAddressPause } from "../database/addressPauseStore.types.js";
-import type { HealthMonitor } from "../health/healthMonitor.types.js";
+import type { ClockDriftMeasurement, HealthMonitor } from "../health/healthMonitor.types.js";
 import type {
   AddressChannel,
   BinancePublicClient,
@@ -18,7 +18,7 @@ interface StubAddressChannel extends AddressChannel {
 }
 
 interface StubHealthMonitor extends HealthMonitor {
-  readonly clockDriftList: number[];
+  readonly clockDriftList: ClockDriftMeasurement[];
 }
 
 interface StubAggregator extends MinuteKlineAggregator {

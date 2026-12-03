@@ -132,7 +132,7 @@ describe("exchange housekeeping", () => {
     housekeeping.start();
     await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
 
-    expect(healthMonitor.clockDriftList).toEqual([800]);
+    expect(healthMonitor.clockDriftList).toEqual([{ driftMs: 800, uncertaintyMs: 200 }]);
     expect(exchange.countRequestList(SOURCE_ADDRESS, ScriptedRequestKindEnum.SymbolList)).toBe(1);
     expect(exchange.countRequestList(SOURCE_ADDRESS, ScriptedRequestKindEnum.ServerTime)).toBe(1);
   });
@@ -141,7 +141,32 @@ describe("exchange housekeeping", () => {
     reportClockDrift(createExchangeResponse<number>({ value: 1501, sentAt: 1000, receivedAt: 1001 }), healthMonitor);
     reportClockDrift(createExchangeResponse<number>({ value: 5000, sentAt: 6000, receivedAt: 6400 }), healthMonitor);
 
-    expect(healthMonitor.clockDriftList).toEqual([501, -1200]);
+    expect(healthMonitor.clockDriftList).toEqual([
+      { driftMs: 501, uncertaintyMs: 1 },
+      { driftMs: -1200, uncertaintyMs: 200 },
+    ]);
+  });
+
+  it("reports the half of a slow request as the uncertainty of the drift", () => {
+    const sentAt = 1_000_000;
+
+    reportClockDrift(
+      createExchangeResponse<number>({ value: sentAt + 1310, sentAt, receivedAt: sentAt + 1348 }),
+      healthMonitor,
+    );
+
+    expect(healthMonitor.clockDriftList).toEqual([{ driftMs: 636, uncertaintyMs: 674 }]);
+  });
+
+  it("reports a small uncertainty for a fast request", () => {
+    const sentAt = 1_000_000;
+
+    reportClockDrift(
+      createExchangeResponse<number>({ value: sentAt + 40, sentAt, receivedAt: sentAt + 80 }),
+      healthMonitor,
+    );
+
+    expect(healthMonitor.clockDriftList).toEqual([{ driftMs: 0, uncertaintyMs: 40 }]);
   });
 
   it("reports no drift for an answer that is not Ok", () => {

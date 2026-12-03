@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMemoryLogger } from "../health/memoryLogger.testHelper.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createAlertSender } from "./alertSender.js";
 import type { AlertTransport } from "./alertSender.types.js";
 
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
+const BASE_TIME = 1_795_850_000_000;
+
+function buildHeader(timeMs: number): string {
+  return `[oi-parser-binance] ${formatUtcTimestamp(timeMs)}\n`;
+}
 
 function createFakeTransport(implementation?: (text: string) => Promise<void>) {
   const sendText = vi.fn(implementation ?? (() => Promise.resolve()));
@@ -17,7 +23,7 @@ function createFakeTransport(implementation?: (text: string) => Promise<void>) {
 describe("alert sender key reset", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.setSystemTime(1_795_850_000_000);
+    vi.setSystemTime(BASE_TIME);
   });
 
   afterEach(() => {
@@ -41,8 +47,8 @@ describe("alert sender key reset", () => {
     await sender.drain();
 
     expect(sendText.mock.calls.map((call) => call[0])).toEqual([
-      "[oi-parser-binance] first",
-      "[oi-parser-binance] second",
+      `${buildHeader(BASE_TIME)}first`,
+      `${buildHeader(BASE_TIME)}second`,
     ]);
   });
 
@@ -113,7 +119,6 @@ describe("alert sender key reset", () => {
     const { logger } = createMemoryLogger();
     const { transport, sendText } = createFakeTransport();
     const sender = createAlertSender({ logger, transport });
-    const raisedAtText = new Date(1_795_850_000_000).toISOString();
 
     sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
     sendText.mockImplementationOnce(() => Promise.reject(new Error("network down")));
@@ -124,7 +129,9 @@ describe("alert sender key reset", () => {
     await sender.drain();
 
     expect(sendText).toHaveBeenCalledTimes(3);
-    expect(sendText).toHaveBeenLastCalledWith(`[oi-parser-binance] stale (raised at ${raisedAtText})`);
+    expect(sendText).toHaveBeenLastCalledWith(
+      `${buildHeader(BASE_TIME)}stale (delivered at ${formatUtcTimestamp(BASE_TIME + 2 * MINUTE_MS)})`,
+    );
   });
 
   it("does not interrupt a send that is already running", async () => {
@@ -146,7 +153,7 @@ describe("alert sender key reset", () => {
     await sender.drain();
 
     expect(sendText).toHaveBeenCalledTimes(1);
-    expect(sendText).toHaveBeenCalledWith("[oi-parser-binance] running");
+    expect(sendText).toHaveBeenCalledWith(`${buildHeader(BASE_TIME)}running`);
 
     sender.sendAlert({ key: "a", text: "next episode", minRepeatIntervalMs: HOUR_MS });
     await sender.drain();
@@ -177,7 +184,7 @@ describe("alert sender key reset", () => {
     await sender.drain();
 
     expect(sendText).toHaveBeenCalledTimes(3);
-    expect(sendText).toHaveBeenLastCalledWith("[oi-parser-binance] new episode");
+    expect(sendText).toHaveBeenLastCalledWith(`${buildHeader(BASE_TIME + MINUTE_MS)}new episode`);
   });
 });
 

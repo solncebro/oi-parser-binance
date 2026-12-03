@@ -24,6 +24,11 @@ interface DiskFreePercentReader {
   (): Promise<number>;
 }
 
+interface ClockDriftMeasurement {
+  driftMs: number;
+  uncertaintyMs: number;
+}
+
 interface StartAnnouncement {
   usableAddressList: string[];
   missingAddressList: string[];
@@ -71,7 +76,7 @@ interface HealthMonitor {
   handleSweepScheduleUnavailable(detail: string): void;
   handleSweepScheduleRestored(): void;
   handleAddressStateChanged(change: AddressStateChange): void;
-  handleClockDrift(driftMs: number): void;
+  handleClockDrift(measurement: ClockDriftMeasurement): void;
   handleBufferOverflow(droppedCount: number): void;
   handleDatabaseNotReady(error: unknown): void;
   handleDatabaseReady(): void;
@@ -88,6 +93,7 @@ interface HealthMonitor {
 
 export type {
   ActiveProblem,
+  ClockDriftMeasurement,
   CreateHealthMonitorArgs,
   DiskFreePercentReader,
   HealthMonitor,

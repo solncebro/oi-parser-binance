@@ -9,7 +9,7 @@ import { createMemoryLogger } from "./memoryLogger.testHelper.js";
 
 const STEP_MS = 5000;
 const FIRST_BAD_AT_MS = 120_000;
-const MESSAGE_PREFIX = "[oi-parser-binance] ";
+const HEADER_PATTERN = /^\[oi-parser-binance\] \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\n/;
 const GOOD_DISK_PERCENT = 80;
 const BAD_DISK_PERCENT = 10;
 
@@ -76,7 +76,7 @@ async function runFlicker(args: RunFlickerArgs): Promise<FlickerResult> {
 
   const messageList: TimedMessage[] = scripted.attemptList.map((attempt) => ({
     atMs: attempt.atMs - startedAt,
-    text: attempt.text.replace(MESSAGE_PREFIX, ""),
+    text: attempt.text.replace(HEADER_PATTERN, ""),
   }));
 
   return { messageList, episodeCount };

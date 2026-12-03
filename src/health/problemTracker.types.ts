@@ -35,7 +35,8 @@ interface ProblemState {
 
 interface ParkedResolved {
   title: string;
-  durationMs: number;
+  sinceMs: number;
+  resolvedAtMs: number;
 }
 
 export type { CreateProblemTrackerArgs, ParkedResolved, Problem, ProblemSpec, ProblemState, ProblemTracker };

@@ -2,6 +2,7 @@ import { Telegraf } from "@solncebro/telegram-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMemoryLogger } from "../health/memoryLogger.testHelper.js";
+import { formatUtcTimestamp } from "../shared/time.js";
 import { createAlertSender } from "./alertSender.js";
 import type { TelegramApiCall } from "./alertSender.library.testHelper.types.js";
 import { installTelegramApiSpy } from "./alertSender.library.testHelper.js";
@@ -9,10 +10,13 @@ import { createTelegramBot } from "./telegramBot.js";
 
 const TELEGRAM = { botToken: "123456:ABC-def_1", chatIdList: ["111", "222", "333"] };
 const ERROR_LEVEL = 50;
+const BASE_TIME = 1_795_850_000_000;
+const HEADER = `[oi-parser-binance] ${formatUtcTimestamp(BASE_TIME)}\n`;
 
 describe("createAlertSender over the telegram bot with the real telegram library", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(BASE_TIME);
   });
 
   afterEach(() => {
@@ -35,7 +39,7 @@ describe("createAlertSender over the telegram bot with the real telegram library
     expect(apiCallList.map((call) => call.payload.chat_id)).toEqual(["111", "222", "333"]);
 
     for (const call of apiCallList) {
-      expect(call.payload.text).toBe("[oi-parser-binance] Disk free space is 19.9% (limit 20%)");
+      expect(call.payload.text).toBe(`${HEADER}Disk free space is 19.9% (limit 20%)`);
       expect(Object.keys(call.payload)).not.toContain("parse_mode");
     }
   });
@@ -56,7 +60,7 @@ describe("createAlertSender over the telegram bot with the real telegram library
     await sender.drain();
 
     expect(apiCallList).toHaveLength(1);
-    expect(apiCallList[0]?.payload.text).toBe(`[oi-parser-binance] ${text}`);
+    expect(apiCallList[0]?.payload.text).toBe(`${HEADER}${text}`);
     expect(Object.keys(apiCallList[0]?.payload ?? {})).not.toContain("parse_mode");
   });
 

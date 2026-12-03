@@ -147,6 +147,7 @@ interface Alert {
   text: string;
   minRepeatIntervalMs: number;
   isRoutine?: boolean;
+  occurredAtMs?: number;
 }
 
 interface AlertDeliveredHandler {
