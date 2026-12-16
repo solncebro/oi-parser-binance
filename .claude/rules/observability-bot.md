@@ -1,3 +1,10 @@
+---
+paths:
+  - "src/bot/**"
+  - "src/telegram/telegramBot*.ts"
+  - "scripts/probes/sendBotReportSamples.ts"
+---
+
 # Наблюдение: ответы бота на команды
 
 Начало темы — `.claude/rules/observability.md`; тревоги — `.claude/rules/observability-alerts.md`. Тексты ответов — на английском (решение владельца). Файлы: `src/bot/*`.

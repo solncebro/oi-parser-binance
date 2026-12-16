@@ -1,3 +1,4 @@
+import { toSafeErrorText } from "../shared/safeErrorText.js";
 import { MINUTE_MS } from "../shared/time.js";
 import type {
   CreateDataLagMonitorArgs,
@@ -17,14 +18,6 @@ const LAGGARD_MIN_COUNT = 3;
 const LAGGARD_SHARE = 0.02;
 const WORST_LIST_SIZE = 5;
 const READ_FAILURE_COUNT_BEFORE_PROBLEM = 5;
-const MAX_ERROR_TEXT_LENGTH = 200;
-const CONNECTION_STRING_PATTERN = /postgres(ql)?:\/\/\S+/gi;
-
-function toSafeErrorText(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-
-  return text.replace(CONNECTION_STRING_PATTERN, "postgres://***").slice(0, MAX_ERROR_TEXT_LENGTH);
-}
 
 function computeMedian(sortedValueList: number[]): number {
   const middleIndex = Math.floor(sortedValueList.length / 2);

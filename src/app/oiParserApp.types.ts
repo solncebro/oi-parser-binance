@@ -7,6 +7,7 @@ import type {
   StoredAddressPause,
 } from "../database/addressPauseStore.types.js";
 import type { KlineFlusher } from "../database/klineFlusher.types.js";
+import type { CreateKlineRetentionStoreArgs, KlineRetentionStore } from "../database/klineRetentionStore.types.js";
 import type { CreateDataLagQueryArgs, DataLagQuery } from "../health/dataLagQuery.types.js";
 import type { ProblemSource } from "../bot/bot.types.js";
 import type { BotDatabase, CreateBotDatabaseArgs } from "../bot/botDatabase.types.js";
@@ -47,6 +48,10 @@ interface DataLagQueryFactory {
   (args: CreateDataLagQueryArgs): DataLagQuery;
 }
 
+interface KlineRetentionStoreFactory {
+  (args: CreateKlineRetentionStoreArgs): KlineRetentionStore;
+}
+
 interface AppDependencies {
   createClient: ClientFactory;
   readInterfaceAddressList: InterfaceAddressReader;
@@ -54,6 +59,7 @@ interface AppDependencies {
   createAddressPauseStore?: AddressPauseStoreFactory;
   createBotDatabase?: BotDatabaseFactory;
   createDataLagQuery?: DataLagQueryFactory;
+  createKlineRetentionStore?: KlineRetentionStoreFactory;
   databaseRetryMs?: number;
   databaseNotReadyAlertAfterMs?: number;
 }
@@ -118,6 +124,7 @@ export type {
   CreateOiParserAppArgs,
   DatabaseReadyState,
   DataLagQueryFactory,
+  KlineRetentionStoreFactory,
   OiParserApp,
   StartCommandBotArgs,
 };

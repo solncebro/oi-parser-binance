@@ -1,3 +1,14 @@
+---
+paths:
+  - "**/*.test.ts"
+  - "**/*.testHelper.ts"
+  - "**/*.testHelper.types.ts"
+  - "src/**/fixtures/**"
+  - "scripts/probes/**"
+  - "vitest.config.ts"
+  - "eslint.config.js"
+---
+
 # Проверки и тесты
 
 Команды запускаются из каталога проекта под Node 24. Yarn 4.19.0 закреплён в проекте (`package.json:21`, `.yarn/releases`).

@@ -5,6 +5,7 @@ import type { AlertTransport } from "../telegram/alertSender.types.js";
 import type {
   AddressPauseStoreFactory,
   DataLagQueryFactory,
+  KlineRetentionStoreFactory,
   OiParserApp,
   BotDatabaseFactory,
 } from "./oiParserApp.types.js";
@@ -27,6 +28,7 @@ interface CreateAppHarnessArgs {
   isAlertSentByTelegramBot?: boolean;
   createBotDatabase?: BotDatabaseFactory;
   createDataLagQuery?: DataLagQueryFactory;
+  createKlineRetentionStore?: KlineRetentionStoreFactory;
 }
 
 interface AppHarness {

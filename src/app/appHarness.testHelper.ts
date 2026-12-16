@@ -50,6 +50,7 @@ function createAppHarness(args: CreateAppHarnessArgs): AppHarness {
       createAddressPauseStore: args.createAddressPauseStore,
       createBotDatabase: args.createBotDatabase,
       createDataLagQuery: args.createDataLagQuery,
+      createKlineRetentionStore: args.createKlineRetentionStore,
       databaseRetryMs: args.databaseRetryMs,
       databaseNotReadyAlertAfterMs: args.databaseNotReadyAlertAfterMs,
       alertTransport:

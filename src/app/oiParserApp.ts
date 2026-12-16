@@ -11,6 +11,10 @@ import { createBotReports } from "../bot/botReports.js";
 import { createCommandBot } from "../bot/commandBot.js";
 import { createSnapshotRing } from "../bot/snapshotRing.js";
 import { createKlineFlusher } from "../database/klineFlusher.js";
+import { createKlineRetentionCleaner } from "../database/klineRetentionCleaner.js";
+import type { KlineRetentionCleaner } from "../database/klineRetentionCleaner.types.js";
+import { createKlineRetentionStore } from "../database/klineRetentionStore.js";
+import type { KlineRetentionStore } from "../database/klineRetentionStore.types.js";
 import { createKlineWriter } from "../database/klineWriter.js";
 import { createDataLagMonitor } from "../health/dataLagMonitor.js";
 import type { DataLagMonitor } from "../health/dataLagMonitor.types.js";
@@ -109,6 +113,8 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
   let botDatabase: BotDatabase | null = null;
   let dataLagMonitor: DataLagMonitor | null = null;
   let dataLagQuery: DataLagQuery | null = null;
+  let klineRetentionCleaner: KlineRetentionCleaner | null = null;
+  let klineRetentionStore: KlineRetentionStore | null = null;
   let parts: AssembledParts | null = null;
   let startPromise: Promise<void> | null = null;
   let stopPromise: Promise<void> | null = null;
@@ -469,6 +475,16 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
     dataLagMonitor.start();
   }
 
+  function startKlineRetention(): void {
+    const activeStore = (dependencies.createKlineRetentionStore ?? createKlineRetentionStore)({
+      databaseUrl: config.databaseUrl,
+    });
+
+    klineRetentionStore = activeStore;
+    klineRetentionCleaner = createKlineRetentionCleaner({ store: activeStore, logger });
+    klineRetentionCleaner.start();
+  }
+
   async function runStartSteps(): Promise<boolean> {
     if (stopPromise !== null) {
       throw new Error("The application is already stopped");
@@ -590,6 +606,7 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
       pollingStartedAtMs,
     });
     startDataLagMonitor(assembled, activeHealthMonitor);
+    startKlineRetention();
 
     return true;
   }
@@ -683,6 +700,13 @@ function createOiParserApp(args: CreateOiParserAppArgs): OiParserApp {
         run: async () => {
           dataLagMonitor?.stop();
           await dataLagQuery?.close();
+        },
+      },
+      {
+        label: "kline retention",
+        run: async () => {
+          klineRetentionCleaner?.stop();
+          await klineRetentionStore?.close();
         },
       },
       {
